@@ -1,0 +1,17 @@
+# Generated build directories
+/build/
+/cmake-build-*/
+/debug.log
+
+# Existing Projucer-generated files
+/Juice/Builds/
+/Juice/JuceLibraryCode/
+
+# Personal IDE configuration
+/.idea/
+/.vscode/
+CMakeUserPresets.json
+
+# Operating system files
+.DS_Store
+Thumbs.db
