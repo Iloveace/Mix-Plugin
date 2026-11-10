@@ -56,6 +56,18 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    //==============================================================================
+    // Prepare to Play stuff
+    int srate;
+    //
+    // Recording Buffer and playback declaration for recording audio from DAW into plugin.
+    AudioBuffer<float> recordingBuffer;
+    float duration;
+    bool recordOn;
+    int writtenSamples;
+
+
+
 private:
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessor)

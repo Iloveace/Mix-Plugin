@@ -95,6 +95,21 @@ void JuiceAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     // Use this method as the place to do any pre-playback
     // initialisation that you need..
+    srate = static_cast<int>(sampleRate);
+
+    // Get number of channels.
+    const int numInputs = getTotalNumInputChannels();
+    const int numOutputs = getTotalNumOutputChannels();
+
+    // Allocate the recording Buffer.
+    recordingBuffer = juce::AudioBuffer<float>(numOutputs, static_cast<int>(srate * duration));
+    auto readPointer = recordingBuffer.getReadPointer (0);
+    auto writePointer = recordingBuffer.getWritePointer (0);
+    writtenSamples = 0;
+
+    // Make sure we are not recording
+    recordOn = false;
+
 }
 
 void JuiceAudioProcessor::releaseResources()
@@ -150,11 +165,31 @@ void JuiceAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // the samples and the outer loop is handling the channels.
     // Alternatively, you can process the samples with the channels
     // interleaved by keeping the same state.
-    for (int channel = 0; channel < totalNumInputChannels; ++channel)
+    for (int sample = 0; sample < buffer.getNumSamples(); sample++)
     {
-        auto* channelData = buffer.getWritePointer (channel);
+        // Buffer is the audio buffer from the DAW
+        // Recording Buffer is the one we are to write to.
 
-        // ..do something to the data...
+        // If we are recording...
+        if (recordOn) {
+            // Iterate over the channels
+            for (int channel = 0; channel < totalNumInputChannels; channel++) {
+
+                // Write pointer is the start of where we are writing to, the recording buffer.
+                // Read pointer is the start of the host's audio biffer
+                auto* writePointer = recordingBuffer.getWritePointer (channel);
+                auto* readPointer = buffer.getReadPointer (channel);
+
+                // Copy the sample from the read buffer into the write buffer
+                writePointer[writtenSamples] = readPointer[sample];
+
+                // If the recording buffer is full:
+                if (writtenSamples >= recordingBuffer.getNumSamples()) {
+                    recordOn = false;
+                }
+            }
+            writtenSamples++;
+        }
     }
 }
 
