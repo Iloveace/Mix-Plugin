@@ -70,5 +70,8 @@ public:
 
 private:
     //==============================================================================
+    // Audio Processor Value Tree State is for interaction between editor and processor.
+    AudioProcessorValueTreeState state; 
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessor)
 };

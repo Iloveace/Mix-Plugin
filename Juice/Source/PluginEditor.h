@@ -32,5 +32,10 @@ private:
     // access the processor object that created it.
     JuiceAudioProcessor& audioProcessor;
 
+    // Recording buttons for playback.
+    TextButton record;
+    TextButton stop;
+    TextButton play;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessorEditor)
 };
