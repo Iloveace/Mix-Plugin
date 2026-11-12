@@ -10,6 +10,8 @@
 
 #include <JuceHeader.h>
 
+#include "juce_core/system/juce_PlatformDefs.h"
+
 //==============================================================================
 /**
 */
@@ -58,5 +60,14 @@ public:
 
 private:
     //==============================================================================
+    // Recording Buffer and playback declaration for recording audio from DAW into plugin.
+    juce::AudioBuffer<float> recordingBuffer;
+    float duration;
+    bool recordOn;
+    int writtenSamples;
+
+    // Prepare to Play stuff
+    int srate;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessor)
 };

@@ -10,12 +10,16 @@
 #include "PluginEditor.h"
 
 
+namespace juce {
+    class AudioProcessorEditor;
+}
+
 //==============================================================================
 JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p)
-    : AudioProcessorEditor (&p),
-     #if JucePlugin_Enable_ARA
+    : juce::AudioProcessorEditor (&p),
+#if JucePlugin_Enable_ARA
       AudioProcessorEditorARAExtension (&p),
-     #endif
+#endif
       audioProcessor (p)
 {
    #if JucePlugin_Enable_ARA
