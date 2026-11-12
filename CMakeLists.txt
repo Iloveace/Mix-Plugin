@@ -44,6 +44,16 @@ target_sources(Juice PRIVATE
     Juice/Source/PluginProcessor.h
     Juice/Source/PluginEditor.cpp
     Juice/Source/PluginEditor.h
+    Juice/Source/InputPage.cpp
+    Juice/Source/InputPage.h
+    Juice/Source/LoudnessPage.cpp
+    Juice/Source/LoudnessPage.h
+    Juice/Source/FrequencyPage.cpp
+    Juice/Source/FrequencyPage.h
+    Juice/Source/DynamicsPage.cpp
+    Juice/Source/DynamicsPage.h
+    Juice/Source/SpectrumAnalyzer.cpp
+    Juice/Source/SpectrumAnalyzer.h
 )
 
 target_compile_features(Juice PUBLIC cxx_std_17)

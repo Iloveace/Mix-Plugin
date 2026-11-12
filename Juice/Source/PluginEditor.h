@@ -10,7 +10,10 @@
 
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
-
+#include "InputPage.h"
+#include "LoudnessPage.h"
+#include "FrequencyPage.h"
+#include "DynamicsPage.h"
 //==============================================================================
 /**
 */
@@ -31,6 +34,7 @@ private:
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
     JuiceAudioProcessor& audioProcessor;
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessorEditor)
 };

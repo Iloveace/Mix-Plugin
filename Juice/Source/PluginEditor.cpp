@@ -9,6 +9,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+
 //==============================================================================
 JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p)
     : AudioProcessorEditor (&p),
@@ -24,6 +25,11 @@ JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p)
 
     // Make sure that before the constructor has finished, you've set the
     // editor's size to whatever you need it to be.
+    tabs.addTab ("Input", juce::Colour (0xff2b2b2b), new InputPage(), true);
+    tabs.addTab ("Loudness", juce::Colour (0xff2b2b2b), new LoudnessPage(), true);
+    tabs.addTab ("Frequency", juce::Colour (0xff2b2b2b), new FrequencyPage(), true);
+    tabs.addTab ("Dynamics", juce::Colour (0xff2b2b2b), new DynamicsPage(), true);
+    addAndMakeVisible(tabs);
     setSize (400, 300);
 }
 
@@ -39,11 +45,11 @@ void JuiceAudioProcessorEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white);
     g.setFont (juce::FontOptions (15.0f));
-    g.drawFittedText ("Hello World!", getLocalBounds(), juce::Justification::centred, 1);
 }
 
 void JuiceAudioProcessorEditor::resized()
 {
     // This is generally where you'll want to lay out the positions of any
     // subcomponents in your editor..
+    tabs.setBounds (getLocalBounds());
 }
