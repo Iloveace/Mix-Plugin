@@ -21,6 +21,9 @@ InputPage::InputPage()
     addAndMakeVisible (sourceLoadButton);
     addAndMakeVisible (sourceRecordButton);
 
+    // recording button config - AG
+    sourceRecordButton.setClickingTogglesState (true);
+
     // stem separation config
     stemSelector.addItemList ({ "Drums", "Bass", "Vocals", "Guitar", "Piano", "Other" }, 1);
     stemSelector.setSelectedId (1, juce::dontSendNotification);

@@ -17,6 +17,10 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
 
+    TextButton& getSourceRecordButton() {
+        return sourceRecordButton;
+    }
+
 private:
     juce::Label title;
 

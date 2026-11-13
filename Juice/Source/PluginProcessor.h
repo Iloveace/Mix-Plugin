@@ -58,16 +58,29 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    AudioProcessorValueTreeState& getState() {
+        return state;
+    }
+
 private:
     //==============================================================================
     // Recording Buffer and playback declaration for recording audio from DAW into plugin.
     juce::AudioBuffer<float> recordingBuffer;
-    float duration;
-    bool recordOn;
-    int writtenSamples;
+    float duration = 10.0f; // default buffer size of 10 seconds, adjust this in prepare to play to see a change.
+    int writtenSamples = 0;
 
     // Prepare to Play stuff
-    int srate;
+    int srate = 0;
+
+    // Parameter Layout.
+    AudioProcessorValueTreeState::ParameterLayout createParameters();
+
+    // APVTS
+    AudioProcessorValueTreeState state;
+
+    // All actual param values as atomic pointers from getRawParameterValue().
+    std::atomic<float>* recordParameter;
+
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessor)
 };
