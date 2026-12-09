@@ -8,12 +8,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "InputPage.h"
 
-
-namespace juce {
-    class AudioProcessorEditor;
-}
 
 //==============================================================================
 JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p) : juce::AudioProcessorEditor (&p),
@@ -23,7 +18,7 @@ JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p) : 
     audioProcessor (p),
 
     // Redundant, but good to see what members are being used in rendering of tabs below.
-    inputPage(),
+    inputPage (p),
     loudnessPage(),
     dynamicsPage(),
     frequencyPage(),
@@ -43,7 +38,7 @@ JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p) : 
     tabs.addTab ("Frequency", juce::Colour (0xff2b2b2b), &frequencyPage, false);
     tabs.addTab ("Dynamics", juce::Colour (0xff2b2b2b), &dynamicsPage, false);
     addAndMakeVisible(tabs);
-    setSize (400, 300);
+    setSize (800, 500);
 }
 
 JuiceAudioProcessorEditor::~JuiceAudioProcessorEditor()

@@ -3,7 +3,8 @@
 //
 #include "InputPage.h"
 
-InputPage::InputPage()
+InputPage::InputPage (JuiceAudioProcessor& p)
+    : waveform (p)
 {
     // title config
     title.setText ("Input", juce::dontSendNotification);
@@ -11,8 +12,8 @@ InputPage::InputPage()
     addAndMakeVisible (title);
 
     // source and ref audio config
-    sourceHeading.setText("Source Audio", juce::dontSendNotification);
-    title.setFont (juce::FontOptions (20.0f));
+    sourceHeading.setText ("Source Audio", juce::dontSendNotification);
+    sourceHeading.setFont (juce::FontOptions (20.0f));
     addAndMakeVisible (sourceHeading);
 
     sourceFileName.setText("No File", juce::dontSendNotification);
@@ -37,6 +38,7 @@ InputPage::InputPage()
     addAndMakeVisible (stemToggle);
     addAndMakeVisible (stemSelector);
 
+    addAndMakeVisible (waveform);
 }
 
 void InputPage::paint (juce::Graphics& g)
@@ -63,7 +65,10 @@ void InputPage::resized()
 
     area.removeFromTop (10);
     auto stemRow = area.removeFromTop (36);
-    stemToggle.setBounds (stemRow.removeFromLeft (120));
-    buttonRow.removeFromLeft (10);                 // gap between buttons
+    stemToggle.setBounds (stemRow.removeFromLeft (150));
+    stemRow.removeFromLeft (10);                   // gap between controls
     stemSelector.setBounds (stemRow.removeFromLeft (120));
+
+    area.removeFromTop (16);
+    waveform.setBounds (area);                     // fills the rest of the page
 }

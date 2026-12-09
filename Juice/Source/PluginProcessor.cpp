@@ -20,14 +20,18 @@ JuiceAudioProcessor::JuiceAudioProcessor()
                       #endif
                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                      #endif
-                       ), state(*this, nullptr, "parameters", createParameters())
-                        , recordParameter(state.getRawParameterValue("record"))
+                       ),
+#else
+     : AudioProcessor(),
 #endif
+       state (*this, nullptr, "parameters", createParameters()),
+       recordParameter (state.getRawParameterValue ("record"))
 {
 }
 
 JuiceAudioProcessor::~JuiceAudioProcessor()
 {
+    cancelPendingUpdate();
 }
 
 //==============================================================================
@@ -94,25 +98,20 @@ void JuiceAudioProcessor::changeProgramName (int index, const juce::String& newN
 
 //==============================================================================
 //==============================================================================
-void JuiceAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void JuiceAudioProcessor::prepareToPlay (double newSampleRate, int /*samplesPerBlock*/)
 {
-    // Use this method as the place to do any pre-playback
-    // initialisation that you need..
-    srate = static_cast<int>(sampleRate);
+    currentSampleRate = newSampleRate;
 
-    // Get number of channels.
-    const int numInputs = getTotalNumInputChannels();
-    const int numOutputs = getTotalNumOutputChannels();
+    // Allocate the recording buffer (allocation is fine here, never in processBlock).
+    const int numChannels = juce::jmax (1, getTotalNumInputChannels());
+    const int numSamples  = static_cast<int> (currentSampleRate * duration);
 
-    // Allocate the recording Buffer.
-    recordingBuffer = juce::AudioBuffer<float>(numOutputs, static_cast<int>(srate * duration));
-    auto readPointer = recordingBuffer.getReadPointer (0);
-    auto writePointer = recordingBuffer.getWritePointer (0);
+    recordingBuffer.setSize (numChannels, numSamples);
+    recordingBuffer.clear();
+
     writtenSamples = 0;
-
-    // Recording Duration in seconds.
-    duration = 10.0f;
-
+    wasRecording   = false;
+    recordedLength = 0;
 }
 
 void JuiceAudioProcessor::releaseResources()
@@ -162,45 +161,47 @@ void JuiceAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
 
-    // Set parameters.
-    // Is the user recording DAW Audio?
-    bool recordOn = *recordParameter > 0.5f;
+    // Is the user recording DAW audio?
+    const bool recordNow = recordParameter->load() > 0.5f;
 
-    // This is the place where you'd normally do the guts of your plugin's
-    // audio processing...
-    // Make sure to reset the state if your inner loop is processing
-    // the samples and the outer loop is handling the channels.
-    // Alternatively, you can process the samples with the channels
-    // interleaved by keeping the same state.
-    for (int sample = 0; sample < buffer.getNumSamples(); sample++)
+    // Just pressed Record: start a fresh take.
+    if (recordNow && ! wasRecording)
     {
-        // Buffer is the audio buffer from the DAW
-        // Recording Buffer is the one we are to write to.
-
-        // If we are recording...
-        if (recordOn) {
-            // Iterate over the channels
-            for (int channel = 0; channel < totalNumInputChannels; channel++) {
-
-                // Write pointer is the start of where we are writing to, the recording buffer.
-                // Read pointer is the start of the host's audio biffer
-                auto* writePointer = recordingBuffer.getWritePointer (channel);
-                auto* readPointer = buffer.getReadPointer (channel);
-
-                // Copy the sample from the read buffer into the write buffer
-                writePointer[writtenSamples] = readPointer[sample];
-
-                // If the recording buffer is full:
-               if (writtenSamples >= recordingBuffer.getNumSamples()) {
-                    // Make sure we automatically turn off recording.
-                    recordOn = false;
-                   writtenSamples = 0;
-                }
-            }
-            writtenSamples++;
-            //Attempting push again
-        }
+        writtenSamples = 0;
+        recordedLength = 0;
     }
+
+    if (recordNow)
+    {
+        const int room   = recordingBuffer.getNumSamples() - writtenSamples;
+        const int toCopy = juce::jmax (0, juce::jmin (buffer.getNumSamples(), room));
+
+        if (toCopy > 0)
+        {
+            const int numChannelsToCopy = juce::jmin (recordingBuffer.getNumChannels(),
+                                                      totalNumInputChannels);
+
+            for (int ch = 0; ch < numChannelsToCopy; ++ch)
+                recordingBuffer.copyFrom (ch, writtenSamples, buffer, ch, 0, toCopy);
+
+            writtenSamples += toCopy;
+            recordedLength  = writtenSamples;
+        }
+
+        // Buffer full: ask the message thread to switch the parameter off.
+        if (writtenSamples >= recordingBuffer.getNumSamples())
+            triggerAsyncUpdate();
+    }
+
+    wasRecording = recordNow;
+}
+
+//==============================================================================
+// Message thread. Un-toggles the Record button when the buffer is full.
+void JuiceAudioProcessor::handleAsyncUpdate()
+{
+    if (auto* p = state.getParameter ("record"))
+        p->setValueNotifyingHost (0.0f);
 }
 
 //==============================================================================
@@ -236,7 +237,8 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 }
 
 // Creates parameters for the plugin.
-AudioProcessorValueTreeState::ParameterLayout JuiceAudioProcessor::createParameters() {
+juce::AudioProcessorValueTreeState::ParameterLayout JuiceAudioProcessor::createParameters()
+{
     // Version hint of one for now.
-    return {std::make_unique<juce::AudioParameterBool>(ParameterID {"record", 1}, "Record", false)};
+    return {std::make_unique<juce::AudioParameterBool>(juce::ParameterID {"record", 1}, "Record", false)};
 }

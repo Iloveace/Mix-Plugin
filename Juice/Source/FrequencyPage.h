@@ -2,10 +2,6 @@
 // Created by Cade McBeth on 2026-11-11.
 //
 
-#ifndef JUICE_FREQUENCYPAGE_H
-#define JUICE_FREQUENCYPAGE_H
-
-#endif //JUICE_FREQUENCYPAGE_H
 #pragma once
 #include <JuceHeader.h>
 
