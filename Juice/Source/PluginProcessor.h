@@ -9,6 +9,8 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <functional>
+#include <memory>
 
 #include "juce_core/system/juce_PlatformDefs.h"
 
@@ -66,8 +68,35 @@ public:
     // Number of valid recorded samples per channel. Only meaningful to read the
     // audio itself while recording is OFF.
     int getRecordedLength() const noexcept            { return recordedLength.load(); }
-    double getRecordingSampleRate() const noexcept    { return currentSampleRate; }
+    double getRecordingSampleRate() const noexcept    { return currentSampleRate.load(); }
     const juce::AudioBuffer<float>& getRecordingBuffer() const noexcept { return recordingBuffer; }
+
+    //==============================================================================
+    // Reference track (audio loaded from a file on disk).
+    //
+    // The file is read and resampled to the DAW's sample rate on a background thread.
+    // getReferenceTrack() hands back a snapshot that is safe to use from any thread: the
+    // audio is held by shared_ptr, so it stays valid even if a new file is loaded meanwhile.
+    struct ReferenceTrack
+    {
+        enum class Status { empty, loading, ready, failed };
+
+        Status status = Status::empty;
+        juce::String fileName;                 // shown in the UI
+        juce::String message;                  // error text when status == failed
+
+        std::shared_ptr<const juce::AudioBuffer<float>> original;   // exactly as stored in the file
+        double originalSampleRate = 0.0;
+
+        std::shared_ptr<const juce::AudioBuffer<float>> audio;      // at the DAW rate. Same object as `original` if the rates match
+        double sampleRate = 0.0;                                    // sample rate of `audio`
+
+        int revision = 0;                      // bumps on every change, handy for "do I need to repaint?"
+    };
+
+    void loadAudioFile (const juce::File& file);        // returns immediately; loads in the background
+    ReferenceTrack getReferenceTrack() const;           // thread-safe snapshot
+    juce::String getReferenceFileWildcard() const       { return formatManager.getWildcardForAllFormats(); }
 
 private:
     //==============================================================================
@@ -79,7 +108,12 @@ private:
     // Recording Buffer and playback declaration for recording audio from DAW into plugin.
     juce::AudioBuffer<float> recordingBuffer;
     float duration = 10.0f; // default buffer size of 10 seconds, adjust this in prepare to play to see a change.
-    double currentSampleRate = 44100.0;
+    std::atomic<double> currentSampleRate { 44100.0 };   // written by prepareToPlay, read by the UI / loader
+
+    // File IO tools
+    juce::AudioFormatManager formatManager;
+    std::atomic<bool> isFileLoaded { false };
+    int filePlayHeadPosition = 0;                         // reserved for playback later, unused for now
 
     // Audio thread only:
     int writtenSamples = 0;
@@ -97,6 +131,22 @@ private:
     // All actual param values as atomic pointers from getRawParameterValue().
     std::atomic<float>* recordParameter;
 
+    //==============================================================================
+    // Reference-track loading (see loadAudioFile)
+    mutable juce::CriticalSection referenceLock;          // guards `reference`
+    ReferenceTrack reference;
+    std::atomic<int> loadGeneration { 0 };                // bumped to cancel older load / resample jobs
+
+    void loadReferenceJob (juce::File file, int generation);                 // background thread
+    void rebuildReferenceJob (int generation);                               // background thread
+    void buildResampledReference (std::shared_ptr<const juce::AudioBuffer<float>> original,
+                                  double originalRate, juce::String name, int generation);   // background thread
+    void publishReferenceFailure (int generation, const juce::String& name, const juce::String& message);
+    void onSampleRateChanged();
+
+    // Keep this LAST: members are destroyed in reverse order, so the pool (and any running job)
+    // is shut down before the things the jobs use.
+    juce::ThreadPool loadPool { 1 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessor)
 };

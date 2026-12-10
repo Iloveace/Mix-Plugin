@@ -17,17 +17,24 @@ public:
     juce::TextButton& getSourceRecordButton() { return sourceRecordButton; }
 
 private:
+    void chooseReferenceFile();
+
+    JuiceAudioProcessor& processor;
+
     juce::Label title;
 
+    // Source audio: what we record from the DAW
     juce::Label sourceHeading;
-    juce::TextButton sourceLoadButton { "Load Reference"};
     juce::TextButton sourceRecordButton { "Record" };
-    juce::Label sourceFileName;
+    WaveformView sourceWaveform;
+
+    // Reference audio: a file loaded from disk
+    juce::Label referenceHeading;
+    juce::TextButton referenceLoadButton { "Load Reference..." };
+    WaveformView referenceWaveform;
+    std::unique_ptr<juce::FileChooser> fileChooser;   // must outlive the open dialog
 
     // stem separation
     juce::ToggleButton stemToggle { "Stem separation" };
     juce::ComboBox stemSelector;
-
-    // shows what has been recorded so far
-    WaveformView waveform;
 };

@@ -8,6 +8,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Resampler.h"
 
 //==============================================================================
 // Perhaps we should add an undo manager? (where the nullptr is in the init list)
@@ -26,11 +27,15 @@ JuiceAudioProcessor::JuiceAudioProcessor()
 #endif
        state (*this, nullptr, "parameters", createParameters()),
        recordParameter (state.getRawParameterValue ("record"))
+
 {
+    // for file io
+    formatManager.registerBasicFormats();
 }
 
 JuiceAudioProcessor::~JuiceAudioProcessor()
 {
+    ++loadGeneration;          // tell any running load / resample job to give up
     cancelPendingUpdate();
 }
 
@@ -100,11 +105,11 @@ void JuiceAudioProcessor::changeProgramName (int index, const juce::String& newN
 //==============================================================================
 void JuiceAudioProcessor::prepareToPlay (double newSampleRate, int /*samplesPerBlock*/)
 {
-    currentSampleRate = newSampleRate;
+    const double oldSampleRate = currentSampleRate.exchange (newSampleRate);
 
     // Allocate the recording buffer (allocation is fine here, never in processBlock).
     const int numChannels = juce::jmax (1, getTotalNumInputChannels());
-    const int numSamples  = static_cast<int> (currentSampleRate * duration);
+    const int numSamples  = static_cast<int> (newSampleRate * duration);
 
     recordingBuffer.setSize (numChannels, numSamples);
     recordingBuffer.clear();
@@ -112,6 +117,10 @@ void JuiceAudioProcessor::prepareToPlay (double newSampleRate, int /*samplesPerB
     writtenSamples = 0;
     wasRecording   = false;
     recordedLength = 0;
+
+    // The DAW changed rate: a reference that was resampled for the old rate needs redoing.
+    if (! juce::approximatelyEqual (oldSampleRate, newSampleRate))
+        onSampleRateChanged();
 }
 
 void JuiceAudioProcessor::releaseResources()
@@ -234,6 +243,179 @@ void JuiceAudioProcessor::setStateInformation (const void* data, int sizeInBytes
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new JuiceAudioProcessor();
+}
+
+//==============================================================================
+// Reference track loading
+//
+// Flow:  loadAudioFile()  (message thread)  ->  loadReferenceJob()  (background)
+//        -> buildResampledReference()  (background)  ->  publish into `reference` under the lock
+//
+// Every job carries a "generation" number. Starting a new load (or a rate-change rebuild) bumps
+// loadGeneration, which makes any older job notice it is stale and quietly drop its result.
+
+JuiceAudioProcessor::ReferenceTrack JuiceAudioProcessor::getReferenceTrack() const
+{
+    const juce::ScopedLock sl (referenceLock);
+    return reference;                       // copies two shared_ptrs and two Strings, cheap
+}
+
+void JuiceAudioProcessor::loadAudioFile (const juce::File& file)
+{
+    const int generation = ++loadGeneration;
+
+    {
+        // Show "loading" straight away and drop the previous reference.
+        const juce::ScopedLock sl (referenceLock);
+        ReferenceTrack t;
+        t.status   = ReferenceTrack::Status::loading;
+        t.fileName = file.getFileName();
+        t.revision = reference.revision + 1;
+        reference  = std::move (t);
+    }
+
+    isFileLoaded = false;
+    loadPool.addJob ([this, file, generation] { loadReferenceJob (file, generation); });
+}
+
+void JuiceAudioProcessor::loadReferenceJob (juce::File file, int generation)
+{
+    const juce::String name = file.getFileName();
+
+    std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
+
+    if (reader == nullptr)
+    {
+        publishReferenceFailure (generation, name, "Couldn't open this file (unsupported format?)");
+        return;
+    }
+
+    constexpr double maxSeconds = 20.0 * 60.0;      // sanity limit: protects memory (float stereo is ~23 MB per minute at 48 kHz)
+
+    if (reader->lengthInSamples <= 0 || reader->numChannels == 0 || reader->sampleRate <= 0.0)
+    {
+        publishReferenceFailure (generation, name, "This file contains no audio");
+        return;
+    }
+
+    if ((double) reader->lengthInSamples / reader->sampleRate > maxSeconds)
+    {
+        publishReferenceFailure (generation, name, "File is too long (limit is 20 minutes)");
+        return;
+    }
+
+    // Keep at most 2 channels. Mono stays mono.
+    const int numChannels = (int) juce::jmin (2u, reader->numChannels);
+    const int numSamples  = (int) reader->lengthInSamples;
+
+    auto original = std::make_shared<juce::AudioBuffer<float>> (numChannels, numSamples);
+
+    if (! reader->read (original.get(), 0, numSamples, 0, true, true))
+    {
+        publishReferenceFailure (generation, name, "Error while reading the file");
+        return;
+    }
+
+    buildResampledReference (original, reader->sampleRate, name, generation);
+}
+
+void JuiceAudioProcessor::rebuildReferenceJob (int generation)
+{
+    std::shared_ptr<const juce::AudioBuffer<float>> original;
+    double originalRate = 0.0;
+    juce::String name;
+
+    {
+        const juce::ScopedLock sl (referenceLock);
+
+        if (reference.status != ReferenceTrack::Status::ready || reference.original == nullptr)
+            return;
+
+        original     = reference.original;
+        originalRate = reference.originalSampleRate;
+        name         = reference.fileName;
+    }
+
+    buildResampledReference (original, originalRate, name, generation);
+}
+
+// Converts `original` to the DAW's current sample rate (if different) and publishes the result.
+void JuiceAudioProcessor::buildResampledReference (std::shared_ptr<const juce::AudioBuffer<float>> original,
+                                                   double originalRate, juce::String name, int generation)
+{
+    auto cancelled = [this, generation] { return loadGeneration.load() != generation; };
+
+    for (;;)
+    {
+        if (cancelled())
+            return;
+
+        const double targetRate = currentSampleRate.load();
+        std::shared_ptr<const juce::AudioBuffer<float>> audio = original;
+
+        if (! juce::approximatelyEqual (originalRate, targetRate))
+        {
+            audio = Resampler::resample (*original, originalRate, targetRate, cancelled);
+
+            if (audio == nullptr)       // cancelled part-way
+                return;
+        }
+
+        const juce::ScopedLock sl (referenceLock);
+
+        if (cancelled())
+            return;
+
+        // The DAW changed rate while we were resampling: go round again with the new rate.
+        if (! juce::approximatelyEqual (targetRate, currentSampleRate.load()))
+            continue;
+
+        ReferenceTrack t;
+        t.status             = ReferenceTrack::Status::ready;
+        t.fileName           = name;
+        t.original           = original;
+        t.originalSampleRate = originalRate;
+        t.audio              = audio;
+        t.sampleRate         = targetRate;
+        t.revision           = reference.revision + 1;
+        reference            = std::move (t);
+
+        isFileLoaded = true;
+        return;
+    }
+}
+
+void JuiceAudioProcessor::publishReferenceFailure (int generation, const juce::String& name, const juce::String& message)
+{
+    const juce::ScopedLock sl (referenceLock);
+
+    if (loadGeneration.load() != generation)
+        return;                             // a newer load has already replaced this one
+
+    ReferenceTrack t;
+    t.status   = ReferenceTrack::Status::failed;
+    t.fileName = name;
+    t.message  = message;
+    t.revision = reference.revision + 1;
+    reference  = std::move (t);
+
+    isFileLoaded = false;
+}
+
+// Called from prepareToPlay when the DAW's sample rate changed.
+void JuiceAudioProcessor::onSampleRateChanged()
+{
+    const juce::ScopedLock sl (referenceLock);
+
+    // Nothing loaded: nothing to do. Still loading: that job re-checks the rate before it publishes.
+    if (reference.status != ReferenceTrack::Status::ready)
+        return;
+
+    if (juce::approximatelyEqual (reference.sampleRate, currentSampleRate.load()))
+        return;
+
+    const int generation = ++loadGeneration;
+    loadPool.addJob ([this, generation] { rebuildReferenceJob (generation); });
 }
 
 // Creates parameters for the plugin.
