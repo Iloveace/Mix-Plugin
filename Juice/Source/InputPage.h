@@ -2,28 +2,37 @@
 // Created by Cade McBeth on 2026-11-11.
 //
 
-#ifndef JUICE_INPUTPAGE_H
-#define JUICE_INPUTPAGE_H
-
-#endif //JUICE_INPUTPAGE_H
 #pragma once
 #include <JuceHeader.h>
+#include "WaveformView.h"
 
 class InputPage : public juce::Component
 {
 public:
-    InputPage();
+    explicit InputPage (JuiceAudioProcessor& p);
 
     void paint (juce::Graphics& g) override;
     void resized() override;
 
+    juce::TextButton& getSourceRecordButton() { return sourceRecordButton; }
+
 private:
+    void chooseReferenceFile();
+
+    JuiceAudioProcessor& processor;
+
     juce::Label title;
 
+    // Source audio: what we record from the DAW
     juce::Label sourceHeading;
-    juce::TextButton sourceLoadButton { "Load Reference"};
     juce::TextButton sourceRecordButton { "Record" };
-    juce::Label sourceFileName;
+    WaveformView sourceWaveform;
+
+    // Reference audio: a file loaded from disk
+    juce::Label referenceHeading;
+    juce::TextButton referenceLoadButton { "Load Reference..." };
+    WaveformView referenceWaveform;
+    std::unique_ptr<juce::FileChooser> fileChooser;   // must outlive the open dialog
 
     // stem separation
     juce::ToggleButton stemToggle { "Stem separation" };

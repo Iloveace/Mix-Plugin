@@ -34,7 +34,17 @@ private:
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
     JuiceAudioProcessor& audioProcessor;
-    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+
+    // Bring in the UI classes
+    InputPage inputPage;
+    LoudnessPage loudnessPage;
+    FrequencyPage frequencyPage;
+    DynamicsPage dynamicsPage;
+
+    TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+
+    // TODO: Add Attachment instances to link UI components to processor variables for every button
+    AudioProcessorValueTreeState::ButtonAttachment recordButtonAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuiceAudioProcessorEditor)
 };

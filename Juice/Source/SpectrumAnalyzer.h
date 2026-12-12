@@ -2,10 +2,6 @@
 // Created by Cade McBeth on 2026-11-11.
 //
 
-#ifndef JUICE_SPECTRUMANALYZER_H
-#define JUICE_SPECTRUMANALYZER_H
-
-#endif //JUICE_SPECTRUMANALYZER_H
 #pragma once
 #include <JuceHeader.h>
 
