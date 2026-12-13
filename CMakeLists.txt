@@ -35,7 +35,7 @@ juce_add_plugin(Juice
     IS_MIDI_EFFECT FALSE
     IS_ARA_EFFECT TRUE
 
-    COPY_PLUGIN_AFTER_BUILD FALSE
+    COPY_PLUGIN_AFTER_BUILD TRUE
     FORMATS ${PLUGIN_FORMATS}
 )
 
@@ -50,6 +50,16 @@ target_sources(Juice PRIVATE
     Juice/Source/PluginARADocumentController.h
     Juice/Source/PluginARAPlaybackRenderer.cpp
     Juice/Source/PluginARAPlaybackRenderer.h
+    Juice/Source/InputPage.cpp
+    Juice/Source/InputPage.h
+    Juice/Source/LoudnessPage.cpp
+    Juice/Source/LoudnessPage.h
+    Juice/Source/FrequencyPage.cpp
+    Juice/Source/FrequencyPage.h
+    Juice/Source/DynamicsPage.cpp
+    Juice/Source/DynamicsPage.h
+    Juice/Source/SpectrumAnalyzer.cpp
+    Juice/Source/SpectrumAnalyzer.h
 )
 
 target_compile_features(Juice PUBLIC cxx_std_17)
