@@ -1,0 +1,6 @@
+[submodule "StemHandler/third_party/demucs-onnx"]
+	path = third_party/demucs-onnx
+	url = https://github.com/HRSadeghi/demucs-onnx.git
+[submodule "libebur128"]
+	path = third_party/libebur128
+	url = https://github.com/jiixyj/libebur128.git

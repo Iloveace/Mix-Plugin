@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.22)
 
 project(Juice VERSION 0.1.0 LANGUAGES C CXX)
 
+add_subdirectory(third_party)
+
 # Download the same JUCE release on every team member's machine.
 include(FetchContent)
 
@@ -31,7 +33,7 @@ juce_add_plugin(Juice
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    IS_ARA_EFFECT FALSE
+    IS_ARA_EFFECT TRUE
 
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${PLUGIN_FORMATS}
@@ -44,6 +46,10 @@ target_sources(Juice PRIVATE
     Juice/Source/PluginProcessor.h
     Juice/Source/PluginEditor.cpp
     Juice/Source/PluginEditor.h
+    Juice/Source/PluginARADocumentController.cpp
+    Juice/Source/PluginARADocumentController.h
+    Juice/Source/PluginARAPlaybackRenderer.cpp
+    Juice/Source/PluginARAPlaybackRenderer.h
 )
 
 target_compile_features(Juice PUBLIC cxx_std_17)
@@ -61,3 +67,17 @@ target_link_libraries(Juice
     PUBLIC
         juce::juce_recommended_config_flags
 )
+
+
+
+juce_add_console_app(PeakDbTest PRODUCT_NAME "PeakDbTest")
+juce_generate_juce_header(PeakDbTest)
+
+target_sources(PeakDbTest PRIVATE Analyzer/peakdb.cpp)
+target_link_libraries(PeakDbTest PRIVATE juce::juce_audio_formats ebur128::ebur128)
+
+target_compile_definitions(PeakDbTest PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
