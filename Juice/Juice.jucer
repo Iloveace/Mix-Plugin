@@ -31,12 +31,6 @@
         <CONFIGURATION isDebug="0" name="Release" targetName="Juice"/>
       </CONFIGURATIONS>
     </VS2026>
-    <XCODE_IPHONE targetFolder="Builds/iOS">
-      <CONFIGURATIONS>
-        <CONFIGURATION isDebug="1" name="Debug" targetName="Juice"/>
-        <CONFIGURATION isDebug="0" name="Release" targetName="Juice"/>
-      </CONFIGURATIONS>
-    </XCODE_IPHONE>
     <XCODE_MAC targetFolder="Builds/MacOSX">
       <CONFIGURATIONS>
         <CONFIGURATION isDebug="1" name="Debug" targetName="Juice"/>

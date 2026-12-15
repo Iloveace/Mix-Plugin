@@ -1,0 +1,30 @@
+# Stage verified model files in the build tree. Never overwrite developers' source models.
+cmake_minimum_required(VERSION 3.22)
+file(MAKE_DIRECTORY "${DESTINATION}")
+
+function(ensure_model name sha url)
+    set(destination "${DESTINATION}/${name}")
+    if(EXISTS "${destination}")
+        file(SHA256 "${destination}" existing)
+        if(existing STREQUAL sha)
+            return()
+        endif()
+    endif()
+    if(EXISTS "${LOCAL_MODELS}/${name}")
+        file(SHA256 "${LOCAL_MODELS}/${name}" existing)
+        if(existing STREQUAL sha)
+            file(COPY_FILE "${LOCAL_MODELS}/${name}" "${destination}" ONLY_IF_DIFFERENT)
+            return()
+        endif()
+    endif()
+    message(STATUS "Downloading verified ${name}")
+    file(DOWNLOAD "${url}" "${destination}.download"
+        EXPECTED_HASH "SHA256=${sha}" TLS_VERIFY ON SHOW_PROGRESS)
+    file(RENAME "${destination}.download" "${destination}")
+endfunction()
+
+set(demucs "https://huggingface.co/HRSadeghi/demucs-onnx/resolve/9128f6ee0f1b8e333b5b8d12613aefb3bebc249a")
+ensure_model(htdemucs.onnx abaac48bc8fd55fa672268c8f13228b9b00f52f0c4cd10945048982eca4643bc "${demucs}/htdemucs.onnx")
+ensure_model(htdemucs.json d808ba80fc27032bf9e035af8de7efc1c31306a3c156322e1c56d8312f3b4117 "${demucs}/htdemucs.json")
+ensure_model(mdx23c_drumsep.onnx dd94f6605e1ff42b11b6d7232117fb25ae24870613d25d8a6d083e2fd868b01d
+    "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/mdx23c_drumsep.onnx")
