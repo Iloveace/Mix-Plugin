@@ -18,7 +18,7 @@ public:
 
 private:
     void chooseReferenceFile();
-    void timerCallback() override;
+    void timerCallback() override;      // keeps the Play button in sync with the processor
 
     JuiceAudioProcessor& processor;
 
@@ -32,6 +32,7 @@ private:
     // Reference audio: a file loaded from disk
     juce::Label referenceHeading;
     juce::TextButton referenceLoadButton { "Load Reference..." };
+    juce::TextButton referencePlayButton { "Play" };
     WaveformView referenceWaveform;
     std::unique_ptr<juce::FileChooser> fileChooser;   // must outlive the open dialog
 

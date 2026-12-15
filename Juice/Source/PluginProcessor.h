@@ -101,6 +101,14 @@ public:
     void analyzeReference();
     TrackAnalysis& getTrackAnalysis() { return trackAnalysis; }
 
+
+    //==============================================================================
+    // Reference playback. Call these from the message thread (button clicks).
+    // While playing, the plugin's output is replaced by the reference track.
+    void startReferencePlayback();
+    void stopReferencePlayback()                        { referencePlaying = false; }
+    bool isReferencePlaying() const noexcept            { return referencePlaying.load(); }
+
 private:
     //==============================================================================
     // Runs on the message thread. Used to flip the "record" parameter off when
@@ -116,7 +124,16 @@ private:
     // File IO tools
     juce::AudioFormatManager formatManager;
     std::atomic<bool> isFileLoaded { false };
-    int filePlayHeadPosition = 0;                         // reserved for playback later, unused for now
+
+    // Reference playback.
+    // The message thread owns the buffer (shared_ptr keeps it alive); the audio thread only gets
+    // a plain pointer through an atomic, so it never waits and never frees memory.
+    std::shared_ptr<const juce::AudioBuffer<float>> playbackAudio;           // message thread
+    std::shared_ptr<const juce::AudioBuffer<float>> previousPlaybackAudio;   // message thread: keeps the last buffer alive a little longer
+    std::atomic<const juce::AudioBuffer<float>*> playbackBuffer { nullptr }; // read by the audio thread
+    std::atomic<bool> referencePlaying { false };                            // on/off switch, both threads
+    std::atomic<bool> restartPlayback  { false };                            // "start from the beginning" note to the audio thread
+    int filePlayHeadPosition = 0;                                            // audio thread only: playback bookmark
 
     // Audio thread only:
     int writtenSamples = 0;
