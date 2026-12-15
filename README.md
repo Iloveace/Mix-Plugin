@@ -1,6 +1,6 @@
 # Juice
 
-CSC475 JUCE audio effect project. The planned tool compares a mix against reference audio for loudness, dynamics, stereo balance, and frequency balance, with optional master EQ. Currently, it is a starter plugin with a “Hello World!” interface; analysis and EQ are not implemented yet.
+CSC475 JUCE audio effect project. The plugin includes reference-file input, DAW recording, and analysis pages. The Track backend separates a reference into instrument and drum stems and compares their levels; connecting separation to the UI is the next integration step.
 
 ## Shared setup
 
@@ -188,8 +188,8 @@ must contain `include/` and `lib/` for the target platform. Use an SDK with the
 matching GPU provider and its dependencies; for a CPU-only custom SDK add
 `-DSTEM_ENABLE_GPU=OFF`. Windows DirectML SDKs also need the DirectML development
 headers on the include path. A Linux CUDA SDK enables automatic CUDA selection.
-The root plugin/analyzer build is separate from the standalone `StemHandler`
-build, so configuring the root does not download the separator runtime.
+The root plugin build now includes the separator targets and downloads the native
+runtime automatically. The standalone `StemHandler` build is still available.
 
 Your existing matching `htdemucs.onnx` and `htdemucs.json` are preserved. New
 checkouts still need these files; see the
@@ -211,3 +211,113 @@ Building these tools does not yet connect separation to the plugin UI.
 - Commit source and shared configuration; keep generated build output and personal IDE settings out of Git.
 - Use feature branches and pull requests. Verify changes on both Windows and macOS before merging when possible.
 - Pull changes and rebuild. Rerun CMake configuration when build settings or dependencies change.
+
+
+## Packaged separation and Track comparisons
+
+The root CMake build now builds both separator executables and bundles their
+runtime libraries and verified model files with each plugin/app. No developer
+drive paths are used at runtime. First builds need internet access for JUCE,
+the ARA SDK, ONNX Runtime and models. Model downloads are pinned to immutable
+revisions and SHA-256 hashes. Matching files already in `StemHandler/models`
+are reused; otherwise the build downloads them into `<build>/models`.
+
+Build on Windows (Visual Studio 2026, x64):
+
+```powershell
+cmake -S . -B build/windows-integrated -G "Visual Studio 18 2026" -A x64
+cmake --build build/windows-integrated --config Release --target Juice_Standalone Juice_VST3 TrackTests --parallel 4
+ctest --test-dir build/windows-integrated -C Release --output-on-failure
+cpack --config build/windows-integrated/CPackConfig.cmake -C Release -B build/packages
+```
+
+Build on macOS with the default Makefiles generator (Xcode command-line tools):
+
+```bash
+cmake -S . -B build/mac-integrated -DCMAKE_BUILD_TYPE=Release
+cmake --build build/mac-integrated --target Juice_Standalone Juice_VST3 Juice_AU TrackTests --parallel 4
+ctest --test-dir build/mac-integrated --output-on-failure
+cpack --config build/mac-integrated/CPackConfig.cmake -C Release -B build/packages
+```
+
+For a universal Mac build, set `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`.
+The existing runtime selection uses the universal SDK for that build.
+
+The archive contains VST3 (plus AU on Mac) and Standalone folders. Install the
+complete `Juice.vst3` bundle in the DAW's VST3 folder; on Mac, install the complete
+`Juice.component` in the Components folder. Windows standalone users keep the
+executable and its adjacent `MixPluginResources` folder together. Mac app/plugin
+bundles and Windows VST3 bundles contain resources in
+`Contents/Resources/MixPluginResources`. Plugin installation no longer happens
+automatically as a side effect of compiling. Use Release for distribution.
+
+`MixPluginResources/tools` holds the platform-native helpers and runtime libraries;
+`models` holds both ONNX models and the Demucs JSON sidecar. Tool libraries on
+Mac are resolved relative to the helper executable. The build ad-hoc signs the
+assembled Mac bundles for local development. Public Mac distribution still needs
+Developer ID signing/notarization; that requires the team's credentials and must
+be validated on a Mac. Model provenance is included in the resources' licenses
+directory; review the original weight terms before redistribution.
+
+Stems are written to a fresh UUID subfolder under the user's application-data
+`Juice/stems` directory (on Mac: `~/Library/Application Support/Juice/stems`).
+These are retained for inspection/reuse. No files are written into the installed
+plugin. Resource lookup is relative to the loaded plugin module, not the DAW
+working directory. The plugin UI's stem toggle is not wired to Track yet:
+construct Track on a background worker, never on the UI/audio thread.
+
+### Using Track
+
+`Analyzer/Track.h` contains the API and is available through the
+`JuiceAnalyzer` CMake target, linked to the plugin. Track's declarations and member
+variables are in `Track.h`; its constructor and function implementations are in `Track.cpp`.
+
+```cpp
+Track reference{referenceWav}; // Runs both separators, then analyzes all stems.
+using Stem = Track::Stem;
+
+double vocalVsBass{reference.getRelativeLoudnessDb(Stem::vocals, Stem::bass)};
+double vocalVsMix{reference.getStemToMixRatioDb(Stem::vocals)};
+double vocalShare{reference.getEnergyShare(Stem::vocals)};
+auto ranked{reference.getLoudnessRanking()};
+auto rankedDrums{reference.getLoudnessRanking(true)};
+auto delta{userTrack.getStemDeltas(reference)};
+auto drumDelta{userTrack.getStemDeltas(reference, true)};
+```
+
+- Ratios and anchor-relative differences use RMS dBFS subtraction. Positive means
+  the first source is louder by RMS. `getRatioDb(a, b)` also accepts any two
+  analyzed ProWavs. Silent/empty inputs have no finite ratio and throw.
+- Energy share uses channel-averaged linear mean-square power. The four main
+  stems sum to 100%; drum parts use a separate six-part total. It is a share of
+  summed stem power, not measured mix power. Silence has 0% share unless the
+  whole group is silent, in which case the percentage is undefined and throws.
+- Ranking sorts integrated LUFS descending, preserves deterministic order for
+  ties, and puts negative-infinity (below-gate/silent) measurements last.
+- Per-stem deltas are absolute RMS differences: this Track minus reference.
+  Each result includes its stem/name and an optional `rmsDb`; no value means one
+  or both stems are silent. This is not automatic loudness matching.
+- Empty ProWavs can be detected with `isAnalyzed()`. RMS retains its real dB
+  value instead of JUCE's display floor, so quiet signals compare correctly.
+- ProWav declarations are in `ProWav.h` and implementations in `ProWav.cpp`.
+  `getTruePeakDbTP()` returns the maximum true peak across channels.
+  `getMomentaryLoudness()` returns a const reference to timestamped 400 ms LUFS
+  readings, updated every 100 ms and at the file end. Timestamps mark window
+  ends; clips shorter than 400 ms have an empty history. Silent windows return
+  negative infinity. Integrated LUFS and true peak use the same analyzer state.
+- A Track requires stems of matching duration (1 ms tolerance for resampling).
+  Callers must also ensure they cover the same starting point/time window;
+  equal durations alone cannot establish alignment. Across different songs,
+  choose comparable sections before interpreting the deltas.
+- `Track{mixWav, stemDirectory}` reuses existing stems without rerunning models.
+  The directory must contain vocals/bass/other/drums.wav and a `drum_stems`
+  subfolder with crash/hi_hat/kick/ride/snare/toms.wav. This also supports
+  already-separated user material and deterministic tests.
+- Reference separation currently uses the helpers' WAV input support. The UI can
+  load other formats, but must convert those to WAV before calling Track.
+
+`TrackTests` checks synthetic audio measurements, ratios, shares, ranking,
+deltas, and empty/silent/mismatched inputs. Run `TrackTests --resources` to check
+packaged models and helper-library loading. `TrackTests --separate` performs a
+one-second end-to-end model test and retains generated stems in the user-data
+folder; this is intentionally not part of the fast CTest suite.

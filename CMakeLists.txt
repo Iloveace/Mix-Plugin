@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(Juice VERSION 0.1.0 LANGUAGES C CXX)
 
 add_subdirectory(third_party)
@@ -15,6 +16,24 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(JUCE)
+
+# ARA was already enabled in this project; supply its SDK reproducibly.
+FetchContent_Declare(juice_ara_sdk
+    GIT_REPOSITORY https://github.com/Celemony/ARA_SDK.git
+    GIT_TAG e723ce48a917b1ce2d7851c78e468f36b51ea151
+    GIT_SUBMODULES ARA_API ARA_Library)
+FetchContent_MakeAvailable(juice_ara_sdk)
+juce_set_ara_sdk_path("${juice_ara_sdk_SOURCE_DIR}")
+
+add_subdirectory(StemHandler)
+
+add_library(JuiceAnalyzer STATIC Analyzer/ProWav.cpp Analyzer/Track.cpp)
+target_include_directories(JuiceAnalyzer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Analyzer")
+target_compile_features(JuiceAnalyzer PUBLIC cxx_std_17)
+target_compile_definitions(JuiceAnalyzer PUBLIC JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_link_libraries(JuiceAnalyzer PUBLIC juce::juce_audio_formats ebur128::ebur128
+    juce::juce_recommended_config_flags)
+set_target_properties(JuiceAnalyzer PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(PLUGIN_FORMATS VST3 Standalone)
 
@@ -35,7 +54,8 @@ juce_add_plugin(Juice
     IS_MIDI_EFFECT FALSE
     IS_ARA_EFFECT TRUE
 
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    # Keep installation explicit; resources must be bundled before copying/signing.
+    COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${PLUGIN_FORMATS}
 )
 
@@ -74,6 +94,7 @@ target_link_libraries(Juice
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        JuiceAnalyzer
     PUBLIC
         juce::juce_recommended_config_flags
 )
@@ -84,10 +105,25 @@ juce_add_console_app(PeakDbTest PRODUCT_NAME "PeakDbTest")
 juce_generate_juce_header(PeakDbTest)
 
 target_sources(PeakDbTest PRIVATE Analyzer/peakdb.cpp)
-target_link_libraries(PeakDbTest PRIVATE juce::juce_audio_formats ebur128::ebur128)
+target_link_libraries(PeakDbTest PRIVATE juce::juce_audio_formats ebur128::ebur128 juce::juce_recommended_config_flags)
 
 target_compile_definitions(PeakDbTest PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
 )
+
+include(cmake/PluginResources.cmake)
+
+include(CTest)
+if(BUILD_TESTING)
+    juce_add_console_app(TrackTests PRODUCT_NAME "TrackTests")
+    target_sources(TrackTests PRIVATE Analyzer/tests/TrackTests.cpp)
+    target_link_libraries(TrackTests PRIVATE JuiceAnalyzer)
+    add_test(NAME track-comparisons COMMAND TrackTests)
+    add_test(NAME track-resource-runtime COMMAND TrackTests --resources)
+    if(TARGET stem-dsp-test)
+        add_dependencies(TrackTests stem-dsp-test demucs_dsp_test)
+    endif()
+    juice_bundle_resources(TrackTests)
+endif()
 

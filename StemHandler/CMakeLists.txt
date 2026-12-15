@@ -77,8 +77,13 @@ foreach(_runtime IN LISTS ONNXRuntime_SHARED_LIBS)
         "${_runtime}" "$<TARGET_FILE_DIR:drumsep-onnx>")
 endforeach()
 if(APPLE)
-    set_target_properties(drumsep-onnx demucs-onnx PROPERTIES BUILD_RPATH "$<TARGET_FILE_DIR:ONNXRuntime::ONNXRuntime>")
+    # The packaged runtime dylibs sit beside the helpers, not in a build-tree SDK.
+    set_target_properties(drumsep-onnx demucs-onnx PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path")
 endif()
+
+# Expose the full runtime set to the parent plugin's packaging step.
+set_property(TARGET demucs-onnx PROPERTY JUICE_RUNTIME_FILES "${ONNXRuntime_SHARED_LIBS}")
 
 add_custom_target(stem-models
     COMMAND ${CMAKE_COMMAND} "-DDESTINATION=${CMAKE_CURRENT_SOURCE_DIR}/models"
