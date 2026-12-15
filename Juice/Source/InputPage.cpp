@@ -37,10 +37,15 @@ InputPage::InputPage (JuiceAudioProcessor& p)
     stemSelector.setSelectedId (1, juce::dontSendNotification);
     stemSelector.setEnabled (false);   // greyed out until the toggle is on
 
-    stemToggle.onClick = [this]
+    auto updateStem = [this]
     {
-        stemSelector.setEnabled (stemToggle.getToggleState());
+        const bool enabled = stemToggle.getToggleState();
+        stemSelector.setEnabled (enabled);
+        processor.setSelectedStem (enabled ? stemSelector.getText() : "Other");
     };
+
+    stemToggle.onClick    = updateStem;
+    stemSelector.onChange = updateStem;
 
     addAndMakeVisible (stemToggle);
     addAndMakeVisible (stemSelector);
