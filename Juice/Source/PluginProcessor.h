@@ -99,6 +99,30 @@ public:
     ReferenceTrack getReferenceTrack() const;           // thread-safe snapshot
     juce::String getReferenceFileWildcard() const       { return formatManager.getWildcardForAllFormats(); }
     void analyzeReference();
+
+    //==============================================================================
+    // Recording analysis. The recording is measured as it is (no stem separation) and compared
+    // with the reference stem chosen on each tab. Results are published like TrackAnalysis:
+    // a snapshot with a revision number that the pages poll.
+    struct RecordingAnalysis
+    {
+        enum class Status { empty, running, ready, failed };
+
+        Status status = Status::empty;
+        juce::String message;
+        std::shared_ptr<const ProWav> audio;    // measurements of the recording, when ready
+        int revision = 0;
+    };
+
+    // Message thread. Measures what's in the recording buffer on a background thread.
+    // Returns an empty string on success, otherwise the reason it couldn't start.
+    juce::String analyzeRecording();
+    RecordingAnalysis getRecordingAnalysis() const;     // thread-safe snapshot
+
+    // Message thread. What every tab's Analyze button does: starts the reference analysis
+    // (stem separation) if it hasn't been done for the current reference, and measures the
+    // recording. Returns the reasons for anything that couldn't start (empty if all is well).
+    juce::String analyzeReferenceAndRecording();
     TrackAnalysis& getTrackAnalysis() { return trackAnalysis; }
 
 
@@ -108,6 +132,8 @@ public:
     void startReferencePlayback();
     void stopReferencePlayback()                        { referencePlaying = false; }
     bool isReferencePlaying() const noexcept            { return referencePlaying.load(); }
+    void setReferenceLooping (bool shouldLoop) noexcept { referenceLooping = shouldLoop; }
+    bool isReferenceLooping() const noexcept            { return referenceLooping.load(); }
 
     // Allows stem info to be taken from input page and utilized elsewhere
     void setSelectedStem (const juce::String& stem)     { selectedStem = stem; }
@@ -122,7 +148,7 @@ private:
     //==============================================================================
     // Recording Buffer and playback declaration for recording audio from DAW into plugin.
     juce::AudioBuffer<float> recordingBuffer;
-    float duration = 10.0f; // default buffer size of 10 seconds, adjust this in prepare to play to see a change.
+    float duration = 300.0f; // recording buffer length in seconds (5 minutes). Allocated in prepareToPlay.
     std::atomic<double> currentSampleRate { 44100.0 };   // written by prepareToPlay, read by the UI / loader
 
     // File IO tools
@@ -137,6 +163,7 @@ private:
     std::atomic<const juce::AudioBuffer<float>*> playbackBuffer { nullptr }; // read by the audio thread
     std::atomic<bool> referencePlaying { false };                            // on/off switch, both threads
     std::atomic<bool> restartPlayback  { false };                            // "start from the beginning" note to the audio thread
+    std::atomic<bool> referenceLooping { false };                            // set by the Loop button, read by the audio thread
     int filePlayHeadPosition = 0;                                            // audio thread only: playback bookmark
 
     // Audio thread only:
@@ -161,6 +188,11 @@ private:
     ReferenceTrack reference;
     juce::File selectedReferenceFile{}; // Guarded by referenceLock.
     TrackAnalysis trackAnalysis{};
+
+    // Recording analysis (see analyzeRecording)
+    mutable juce::CriticalSection recordingAnalysisLock;  // guards recordingAnalysis
+    RecordingAnalysis recordingAnalysis;
+    std::atomic<int> recordingAnalysisGeneration { 0 };   // bumped to drop results of older jobs
     std::atomic<int> loadGeneration { 0 };                // bumped to cancel older load / resample jobs
 
     void loadReferenceJob (juce::File file, int generation);                 // background thread

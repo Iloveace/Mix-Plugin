@@ -12,6 +12,7 @@
 #include <JuceHeader.h>
 #include <functional>
 #include <memory>
+#include <vector>
 #include "PluginProcessor.h"
 
 class WaveformView : public juce::Component,
@@ -66,25 +67,17 @@ public:
 
         if (s.audio != nullptr && length > 0 && w > 0)
         {
+            updateColumns (s, capacity, length, w);
             const float samplesPerPixel = (float) capacity / (float) w;
             g.setColour (colour);
 
             for (int x = 0; x < w; ++x)
             {
-                const int start = (int) ((float) x * samplesPerPixel);
-                if (start >= length)
+                if ((int) ((float) x * samplesPerPixel) >= length)
                     break;                                   // not recorded yet
 
-                const int end = juce::jmin (length, juce::jmax (start + 1, (int) ((float) (x + 1) * samplesPerPixel)));
-
-                float lo = 0.0f, hi = 0.0f;
-                for (int ch = 0; ch < s.audio->getNumChannels(); ++ch)
-                {
-                    auto r = s.audio->findMinMax (ch, start, end - start);
-                    lo = juce::jmin (lo, r.getStart());
-                    hi = juce::jmax (hi, r.getEnd());
-                }
-
+                const float lo = columns[(size_t) x].getStart();
+                const float hi = columns[(size_t) x].getEnd();
                 peak = juce::jmax (peak, juce::jmax (hi, -lo));
 
                 const float top    = centreY - juce::jlimit (-1.0f, 1.0f, hi) * halfH;
@@ -150,9 +143,56 @@ private:
         }
     }
 
+    // Min/max of each pixel column, cached so that a long recording (minutes of audio) isn't
+    // rescanned on every repaint. While recording, only the newly recorded samples are scanned.
+    // The cache starts over when the audio, its revision, the width or the buffer size changes,
+    // or when the valid length shrinks (a new take started).
+    void updateColumns (const Snapshot& s, int capacity, int length, int w)
+    {
+        if (s.audio != cachedAudio || s.revision != cachedRevision || w != cachedWidth
+             || capacity != cachedCapacity || length < cachedLength)
+        {
+            columns.assign ((size_t) w, {});
+            cachedAudio = s.audio;   cachedRevision = s.revision;
+            cachedWidth = w;         cachedCapacity = capacity;
+            cachedLength = 0;
+        }
+
+        if (length <= cachedLength)
+            return;
+
+        const float samplesPerPixel = (float) capacity / (float) w;
+        // Start at the column holding the last scanned sample: it may have been only partly recorded.
+        const int firstColumn = juce::jlimit (0, w - 1, (int) ((float) juce::jmax (0, cachedLength - 1) / samplesPerPixel));
+
+        for (int x = firstColumn; x < w; ++x)
+        {
+            const int start = (int) ((float) x * samplesPerPixel);
+            if (start >= length)
+                break;
+
+            const int end = juce::jmin (length, juce::jmax (start + 1, (int) ((float) (x + 1) * samplesPerPixel)));
+
+            float lo = 0.0f, hi = 0.0f;
+            for (int ch = 0; ch < s.audio->getNumChannels(); ++ch)
+            {
+                auto r = s.audio->findMinMax (ch, start, end - start);
+                lo = juce::jmin (lo, r.getStart());
+                hi = juce::jmax (hi, r.getEnd());
+            }
+            columns[(size_t) x] = { lo, hi };
+        }
+
+        cachedLength = length;
+    }
+
     Provider provider;
     juce::Colour colour;
     juce::String defaultEmpty;
+
+    std::vector<juce::Range<float>> columns;
+    const juce::AudioBuffer<float>* cachedAudio = nullptr;
+    int cachedRevision = -1, cachedWidth = -1, cachedCapacity = -1, cachedLength = 0;
 
     int lastRevision = -1;
     int lastValid    = -1;
