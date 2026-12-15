@@ -27,7 +27,7 @@ juce_set_ara_sdk_path("${juice_ara_sdk_SOURCE_DIR}")
 
 add_subdirectory(StemHandler)
 
-add_library(JuiceAnalyzer STATIC Analyzer/ProWav.cpp Analyzer/Track.cpp)
+add_library(JuiceAnalyzer STATIC Analyzer/ProWav.cpp Analyzer/Track.cpp Analyzer/TrackAnalysis.cpp)
 target_include_directories(JuiceAnalyzer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Analyzer")
 target_compile_features(JuiceAnalyzer PUBLIC cxx_std_17)
 target_compile_definitions(JuiceAnalyzer PUBLIC JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)

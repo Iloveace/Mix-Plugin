@@ -11,6 +11,7 @@
 #include <JuceHeader.h>
 #include <functional>
 #include <memory>
+#include "TrackAnalysis.h"
 
 #include "juce_core/system/juce_PlatformDefs.h"
 
@@ -97,6 +98,8 @@ public:
     void loadAudioFile (const juce::File& file);        // returns immediately; loads in the background
     ReferenceTrack getReferenceTrack() const;           // thread-safe snapshot
     juce::String getReferenceFileWildcard() const       { return formatManager.getWildcardForAllFormats(); }
+    void analyzeReference();
+    TrackAnalysis& getTrackAnalysis() { return trackAnalysis; }
 
 private:
     //==============================================================================
@@ -135,6 +138,8 @@ private:
     // Reference-track loading (see loadAudioFile)
     mutable juce::CriticalSection referenceLock;          // guards `reference`
     ReferenceTrack reference;
+    juce::File selectedReferenceFile{}; // Guarded by referenceLock.
+    TrackAnalysis trackAnalysis{};
     std::atomic<int> loadGeneration { 0 };                // bumped to cancel older load / resample jobs
 
     void loadReferenceJob (juce::File file, int generation);                 // background thread

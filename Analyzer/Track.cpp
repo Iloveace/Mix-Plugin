@@ -7,7 +7,8 @@
 #include <limits>
 #include <stdexcept>
 
-Track::Track(const juce::File& referenceFile)
+Track::Track(const juce::File& referenceFile, std::function<bool()> cancel)
+    : shouldCancel{std::move(cancel)}
 {
     fullMix = ProWav{referenceFile};
 
@@ -161,11 +162,13 @@ std::vector<Track::Stem> Track::getStemGroup(bool drumParts)
 
 void Track::loadStems(const juce::File& directory)
 {
+    checkCancelled();
     vocals = ProWav{directory.getChildFile("vocals.wav")};
     bass = ProWav{directory.getChildFile("bass.wav")};
     other = ProWav{directory.getChildFile("other.wav")};
     drums.fullMix = ProWav{directory.getChildFile("drums.wav")};
     const juce::File drumDirectory{directory.getChildFile("drum_stems")};
+    checkCancelled();
     drums.crash = ProWav{drumDirectory.getChildFile("crash.wav")};
     drums.hiHat = ProWav{drumDirectory.getChildFile("hi_hat.wav")};
     drums.kick = ProWav{drumDirectory.getChildFile("kick.wav")};
@@ -204,19 +207,7 @@ juce::File Track::separateAudio(const juce::File& referenceFile)
         "-o", outputDirectory.getFullPathName()
     };
 
-    juce::ChildProcess separator{};
-    if (!separator.start(arguments))
-    {
-        throw std::runtime_error("Couldn't start stem separator");
-    }
-
-    // Drain its output while waiting, so its output pipe doesn't fill up.
-    juce::String output{separator.readAllProcessOutput()};
-    std::cout << output << '\n';
-    if (!separator.waitForProcessToFinish(-1) || separator.getExitCode() != 0)
-    {
-        throw std::runtime_error("Stem separation failed: " + output.toStdString());
-    }
+    runSeparator(arguments);
 
     // Demucs adds a folder named after the input file, without its extension.
     juce::File stemDirectory{
@@ -251,18 +242,7 @@ juce::File Track::separateDrums(const juce::File& drumFile)
         "-o", outputDirectory.getFullPathName()
     };
 
-    juce::ChildProcess separator{};
-    if (!separator.start(arguments))
-    {
-        throw std::runtime_error("Couldn't start drum separator");
-    }
-
-    juce::String output{separator.readAllProcessOutput()};
-    std::cout << output << '\n';
-    if (!separator.waitForProcessToFinish(-1) || separator.getExitCode() != 0)
-    {
-        throw std::runtime_error("Drum separation failed: " + output.toStdString());
-    }
+    runSeparator(arguments);
 
     for (const auto* name : {"crash.wav", "hi_hat.wav", "kick.wav", "ride.wav", "snare.wav", "toms.wav"})
     {
@@ -272,4 +252,32 @@ juce::File Track::separateDrums(const juce::File& drumFile)
         }
     }
     return outputDirectory;
+}
+
+void Track::checkCancelled() const
+{
+    if (shouldCancel && shouldCancel())
+        throw std::runtime_error("Analysis cancelled");
+}
+
+void Track::runSeparator(const juce::StringArray& arguments) const
+{
+    checkCancelled();
+    juce::ChildProcess separator{};
+    // No captured output pipe: waiting on a verbose child cannot fill a pipe.
+    if (!separator.start(arguments, 0))
+        throw std::runtime_error("Couldn't start separator: " + arguments[0].toStdString());
+    while (!separator.waitForProcessToFinish(100))
+    {
+        if (shouldCancel && shouldCancel())
+        {
+            separator.kill();
+            separator.waitForProcessToFinish(-1);
+            throw std::runtime_error("Analysis cancelled");
+        }
+    }
+    checkCancelled();
+    if (separator.getExitCode() != 0)
+        throw std::runtime_error("Separator failed (exit " + std::to_string(separator.getExitCode())
+            + "). Check available memory and that the packaged models/runtime are installed.");
 }

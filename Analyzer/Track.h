@@ -2,6 +2,7 @@
 
 #include "ProWav.h"
 #include <optional>
+#include <functional>
 #include <vector>
 
 /*
@@ -29,7 +30,8 @@ public:
     };
 
     // Separation waits for an external program; construct on a worker thread.
-    explicit Track(const juce::File& referenceFile);
+    explicit Track(const juce::File& referenceFile,
+                   std::function<bool()> shouldCancel = {});
 
     // Reuse existing separated WAVs, including the drum_stems subdirectory.
     Track(const juce::File& referenceFile, const juce::File& stemDirectory);
@@ -55,6 +57,9 @@ public:
     std::vector<StemDelta> getStemDeltas(const Track& reference, bool drumParts = false) const;
 
 private:
+    void checkCancelled() const;
+    void runSeparator(const juce::StringArray& arguments) const;
+    std::function<bool()> shouldCancel{};
     static void requireAnalyzed(const ProWav& audio);
 
     static bool isDrumPart(Stem stem);

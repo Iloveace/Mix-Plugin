@@ -1,4 +1,5 @@
 #include "Track.h"
+#include "TrackAnalysis.h"
 #include "SeparatorResources.h"
 #include <functional>
 #include <cmath>
@@ -6,6 +7,8 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <chrono>
+#include <thread>
 
 namespace
 {
@@ -76,6 +79,20 @@ void checkResources()
         std::cout << output << '\n';
     }
 }
+
+TrackAnalysis::Snapshot waitForAnalysis(TrackAnalysis& service, TrackAnalysis::Source source,
+                                       int timeoutSeconds = 30)
+{
+    const auto deadline{std::chrono::steady_clock::now() + std::chrono::seconds{timeoutSeconds}};
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        auto result{service.get(source)};
+        if (result.status != TrackAnalysis::Status::running)
+            return result;
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    }
+    throw std::runtime_error("Timed out waiting for background analysis");
+}
 }
 
 int main(int argc, char* argv[])
@@ -96,6 +113,44 @@ int main(int argc, char* argv[])
         const juce::File reference{fixtures.getChildFile("reference")};
         writeTrack(source, 1.0f);
         writeTrack(reference, 0.5f);
+
+        if (argc > 1 && juce::String{argv[1]} == "--service")
+        {
+            TrackAnalysis service{};
+            service.start(TrackAnalysis::Source::reference, source.getChildFile("mix.wav"));
+            auto result{waitForAnalysis(service, TrackAnalysis::Source::reference, 600)};
+            require(result.status == TrackAnalysis::Status::ready && result.track != nullptr,
+                    result.message.toRawUTF8());
+            require(result.track->getLoudnessRanking().size() == 4, "Background main stem results");
+            require(result.track->getLoudnessRanking(true).size() == 6, "Background drum stem results");
+            near(result.track->getStem(Track::Stem::fullMix).getRmsDbFS(), -4.9485, 0.01,
+                 "Snapshot preserves original levels");
+
+            service.start(TrackAnalysis::Source::mix, source.getChildFile("mix.wav"));
+            std::this_thread::sleep_for(std::chrono::seconds{2});
+            service.cancel(TrackAnalysis::Source::mix);
+            require(service.get(TrackAnalysis::Source::mix).status == TrackAnalysis::Status::cancelled,
+                    "Cancellation updates published status");
+            service.start(TrackAnalysis::Source::mix, source.getChildFile("missing.wav"));
+            auto failure{waitForAnalysis(service, TrackAnalysis::Source::mix, 60)};
+            require(failure.status == TrackAnalysis::Status::failed && !failure.track,
+                    "Cancelled process exits and worker handles the next request");
+            std::cout << "PASS: plugin background service, separation, levels, cancellation and recovery\n";
+            return 0;
+        }
+
+        {
+            TrackAnalysis service{};
+            service.start(TrackAnalysis::Source::reference, source.getChildFile("missing.wav"));
+            const auto failure{waitForAnalysis(service, TrackAnalysis::Source::reference)};
+            require(failure.status == TrackAnalysis::Status::failed && failure.message.isNotEmpty(),
+                    "Background input failures are reported");
+            service.clear(TrackAnalysis::Source::reference);
+            require(service.get(TrackAnalysis::Source::reference).status == TrackAnalysis::Status::empty,
+                    "Changing reference clears stale results");
+            mustThrow([&] { Track cancelled{source.getChildFile("mix.wav"), [] { return true; }}; },
+                      "Track respects cancellation before launching helpers");
+        }
 
         if (argc > 1 && juce::String{argv[1]} == "--separate")
         {

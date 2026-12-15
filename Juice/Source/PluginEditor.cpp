@@ -19,7 +19,7 @@ JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p) : 
 
     // Redundant, but good to see what members are being used in rendering of tabs below.
     inputPage (p),
-    loudnessPage(),
+    loudnessPage(p),
     dynamicsPage(),
     frequencyPage(),
 
