@@ -50,7 +50,7 @@ std::vector<float> SpectrumAnalyzer::analyze (const juce::AudioBuffer<float>& au
     // final loop takes the total magnitudes, averages them per bin, then converts them to dB for analysis
     for (int bin = 0; bin < numBins; ++bin)
     {
-        float averageMagnitude = average[bin] / numFrames;   // sum -> average
+        float averageMagnitude = (average[bin] / numFrames) / (fftSize * 0.25f);   // sum -> normalized average
         average[bin] = juce::Decibels::gainToDecibels (averageMagnitude);
     }
 
