@@ -1,0 +1,93 @@
+﻿# Official native packages; downloaded files stay in the build tree.
+include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+option(STEM_ENABLE_GPU "Prefer DirectML on Windows and CoreML on macOS" ON)
+set(ONNXRUNTIME_ROOT "" CACHE PATH "Optional unpacked native ONNX Runtime SDK")
+if(NOT ONNXRUNTIME_ROOT AND DEFINED ENV{ONNXRUNTIME_ROOT})
+    set(ONNXRUNTIME_ROOT "$ENV{ONNXRUNTIME_ROOT}")
+endif()
+if(ONNXRUNTIME_ROOT)
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../third_party/demucs-onnx/cpp/cmake")
+    unset(ONNXRuntime_INCLUDE_DIR CACHE)
+    unset(ONNXRuntime_LIBRARY CACHE)
+    find_package(ONNXRuntime REQUIRED)
+    set(_ort_include "${ONNXRuntime_INCLUDE_DIR}")
+    set(_ort_lib "${ONNXRuntime_LIBRARY}")
+elseif(WIN32)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
+       (CMAKE_VS_PLATFORM_NAME AND NOT CMAKE_VS_PLATFORM_NAME STREQUAL "x64"))
+        message(FATAL_ERROR "Automatic runtime setup supports Windows x64. Supply ONNXRUNTIME_ROOT for other architectures.")
+    endif()
+    FetchContent_Declare(stem_ort_dml
+        URL https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg
+        DOWNLOAD_NAME ort-dml.zip
+        URL_HASH SHA256=57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681
+        TLS_VERIFY TRUE)
+    FetchContent_MakeAvailable(stem_ort_dml)
+    FetchContent_Declare(stem_directml
+        URL https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg
+        DOWNLOAD_NAME directml.zip
+        URL_HASH SHA256=4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9
+        TLS_VERIFY TRUE)
+    FetchContent_MakeAvailable(stem_directml)
+    set(_ort_include "${stem_ort_dml_SOURCE_DIR}/build/native/include")
+    set(_ort_native "${stem_ort_dml_SOURCE_DIR}/runtimes/win-x64/native")
+    set(_ort_lib "${_ort_native}/onnxruntime.lib")
+    file(GLOB _ort_shared "${_ort_native}/*.dll")
+    list(APPEND _ort_shared "${stem_directml_SOURCE_DIR}/bin/x64-win/DirectML.dll")
+    set(_ort_extra_include "${stem_directml_SOURCE_DIR}/include")
+elseif(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(_ort_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    if(CMAKE_OSX_ARCHITECTURES)
+        set(_ort_arch "${CMAKE_OSX_ARCHITECTURES}")
+    endif()
+    if(_ort_arch STREQUAL "arm64")
+        set(_ort_version 1.25.1)
+        set(_ort_platform osx-arm64)
+        set(_ort_hash 18987ec3187b5f29ba798109750f6135060560ad4e0a52678fcc753ee8fb3091)
+    else()
+        # Last official universal SDK, covering Intel and universal builds.
+        set(_ort_version 1.23.2)
+        set(_ort_platform osx-universal2)
+        set(_ort_hash 49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809)
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    set(_ort_version 1.25.1)
+    set(_ort_platform linux-x64)
+    set(_ort_hash eb566a49cfc49ef0642f809b69340b5bb656c7c4905ba873526d226f2c005816)
+    message(STATUS "Linux automatic SDK uses CPU; use ONNXRUNTIME_ROOT for a CUDA SDK.")
+else()
+    message(FATAL_ERROR "Provide ONNXRUNTIME_ROOT for this platform.")
+endif()
+if(DEFINED _ort_platform)
+    FetchContent_Declare(stem_ort_native
+        URL "https://github.com/microsoft/onnxruntime/releases/download/v${_ort_version}/onnxruntime-${_ort_platform}-${_ort_version}.tgz"
+        URL_HASH "SHA256=${_ort_hash}" TLS_VERIFY TRUE)
+    FetchContent_MakeAvailable(stem_ort_native)
+    set(_ort_include "${stem_ort_native_SOURCE_DIR}/include")
+    find_library(_ort_lib NAMES onnxruntime PATHS "${stem_ort_native_SOURCE_DIR}/lib" NO_DEFAULT_PATH REQUIRED NO_CACHE)
+    file(GLOB _ort_shared "${stem_ort_native_SOURCE_DIR}/lib/*.dylib" "${stem_ort_native_SOURCE_DIR}/lib/*.so*")
+endif()
+if(NOT TARGET ONNXRuntime::ONNXRuntime)
+    add_library(ONNXRuntime::ONNXRuntime UNKNOWN IMPORTED GLOBAL)
+    set_target_properties(ONNXRuntime::ONNXRuntime PROPERTIES
+        IMPORTED_LOCATION "${_ort_lib}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_ort_include};${_ort_extra_include}")
+    set(ONNXRuntime_SHARED_LIBS "${_ort_shared}")
+endif()
+# Prevent the upstream finder from reusing another SDK from an old configuration.
+set(ONNXRuntime_INCLUDE_DIR "${_ort_include}" CACHE PATH "Selected runtime headers" FORCE)
+set(ONNXRuntime_LIBRARY "${_ort_lib}" CACHE FILEPATH "Selected runtime library" FORCE)
+set(STEM_WITH_DML OFF)
+set(STEM_WITH_COREML OFF)
+if(STEM_ENABLE_GPU AND WIN32)
+    if(NOT EXISTS "${_ort_include}/dml_provider_factory.h")
+        message(FATAL_ERROR "SDK has no DirectML headers. Use automatic setup or STEM_ENABLE_GPU=OFF.")
+    endif()
+    set(STEM_WITH_DML ON)
+elseif(STEM_ENABLE_GPU AND APPLE)
+    set(STEM_WITH_COREML ON)
+endif()
+

@@ -286,11 +286,13 @@ JuiceAudioProcessor::ReferenceTrack JuiceAudioProcessor::getReferenceTrack() con
 
 void JuiceAudioProcessor::loadAudioFile (const juce::File& file)
 {
+    trackAnalysis.clear(TrackAnalysis::Source::reference);
     const int generation = ++loadGeneration;
 
     {
         // Show "loading" straight away and drop the previous reference.
         const juce::ScopedLock sl (referenceLock);
+        selectedReferenceFile = file;
         ReferenceTrack t;
         t.status   = ReferenceTrack::Status::loading;
         t.fileName = file.getFileName();
@@ -300,6 +302,18 @@ void JuiceAudioProcessor::loadAudioFile (const juce::File& file)
 
     isFileLoaded = false;
     loadPool.addJob ([this, file, generation] { loadReferenceJob (file, generation); });
+}
+
+void JuiceAudioProcessor::analyzeReference()
+{
+    juce::File file{};
+    {
+        const juce::ScopedLock guard{referenceLock};
+        if (reference.status != ReferenceTrack::Status::ready)
+            return;
+        file = selectedReferenceFile;
+    }
+    trackAnalysis.start(TrackAnalysis::Source::reference, file);
 }
 
 void JuiceAudioProcessor::loadReferenceJob (juce::File file, int generation)

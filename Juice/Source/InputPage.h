@@ -37,6 +37,6 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;   // must outlive the open dialog
 
     // stem separation
-    juce::ToggleButton stemToggle { "Stem separation" };
-    juce::ComboBox stemSelector;
+    juce::ToggleButton stemToggle { "Analyze reference" };
+    juce::Label analysisHint{};
 };

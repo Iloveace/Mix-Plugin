@@ -1,6 +1,6 @@
 # Juice
 
-CSC475 JUCE audio effect project. The planned tool compares a mix against reference audio for loudness, dynamics, stereo balance, and frequency balance, with optional master EQ. Currently, it is a starter plugin with a “Hello World!” interface; analysis and EQ are not implemented yet.
+CSC475 JUCE audio effect project. The plugin includes reference-file input, DAW recording, and analysis pages. The Track backend separates a reference into instrument and drum stems and compares their levels; the Input and Loudness pages now run reference/user-mix analysis on a background worker.
 
 ## Shared setup
 
@@ -48,6 +48,162 @@ Run the build command only after configuration succeeds. If the generator is una
 - To build a DAW plugin, replace `Juice_Standalone` in the build command with `Juice_VST3`, or `Juice_AU` on macOS. AU is for macOS; there is no iOS target.
 - Outputs are under `<build-directory>/Juice_artefacts/Debug/`. Plugin installation into a DAW's scan folders is manual; automatic copying is disabled.
 
+## Shared third-party dependencies
+
+The Git submodules live together in the repository root:
+
+```text
+CSC475Project/
+  third_party/
+    demucs-onnx/
+    libebur128/
+  Analyzer/
+  StemHandler/
+  Juice/
+```
+
+After cloning or pulling the dependency layout change, run from the root:
+
+```bash
+git submodule sync --recursive
+git submodule update --init --recursive
+```
+
+Demucs retains its existing revision. [libebur128](https://github.com/jiixyj/libebur128)
+is pinned to **v1.2.6** (`67b33abe1558160ed76ada1322329b0e9e058b02`). It builds
+as a static library with position-independent code, suitable for linking into
+the plugin on macOS or Linux. The root CMake target `ebur128::ebur128` supplies
+the library and headers; `PeakDbTest` links it so the analyzer can include
+`<ebur128.h>`. This adds the dependency without changing the peak/RMS test code
+or implementing loudness measurements yet. Other targets can link the same
+`ebur128::ebur128` target when needed.
+
+Configure and build on Windows from the root:
+
+```powershell
+cmake -S . -B build/windows
+cmake --build build/windows --config Debug --target ebur128 PeakDbTest
+```
+
+For the macOS setup above, the equivalent build command is:
+
+```bash
+cmake --build build/mac --target ebur128 PeakDbTest --parallel
+```
+
+Rerun CMake configuration in existing build directories after the submodule
+move. Keep changes to `.gitmodules` and both submodule references together when
+committing; submodules must be initialized on each teammate's computer. JUCE
+continues to use its existing FetchContent setup.
+
+## Stem separator setup
+
+Initialize the shared Demucs source once after cloning:
+
+```bash
+git submodule update --init --recursive
+```
+
+CMake downloads checksum-pinned ONNX Runtime packages during configuration.
+Windows x64 uses DirectML (ORT 1.24.4 + DirectML 1.15.4); Apple Silicon uses
+ORT 1.25.1 with CoreML; Intel/universal Macs use the last official universal
+SDK, ORT 1.23.2, also with CoreML. Linux x64 uses ORT 1.25.1 on CPU by default.
+Downloads stay in the build directory and are reused. No Python installation
+or virtual environment is needed to build or run either separator.
+
+Both tools prefer an accelerator with `--device auto` (the default). Windows
+requests the high-performance GPU, including on laptops with integrated and
+discrete graphics. A backend that cannot initialize or fails inference falls
+back to CPU in auto mode and logs the reason. Explicit device requests fail
+visibly. A selected GPU provider can still assign unsupported operations to
+CPU; use `--verbose` and `--profile PREFIX` to inspect actual placement and
+timings. Startup can include model compilation, particularly with CoreML.
+GPU speed and Mac operation still need hardware validation.
+
+To build both tools without configuring JUCE, run from the repository root:
+
+```bash
+cmake -S StemHandler -B StemHandler/build -DCMAKE_BUILD_TYPE=Release
+cmake --build StemHandler/build --config Release --target demucs-onnx drumsep-onnx
+cmake --build StemHandler/build --target stem-models
+```
+
+The final command downloads and verifies only the requested MDX23C model
+(438 MB), not the entire SuperSep model collection. This target is optional
+when the model already exists. It verifies an existing model before skipping it.
+
+Windows executables are `StemHandler/build/demucs/Release/demucs-onnx.exe` and
+`StemHandler/build/Release/drumsep-onnx.exe`. With a single-configuration macOS
+generator they are `StemHandler/build/demucs/demucs-onnx` and
+`StemHandler/build/drumsep-onnx`. Xcode and other multi-configuration generators
+add the `Release/` directory.
+
+From **inside `StemHandler`**, examples for Windows PowerShell:
+
+```powershell
+# First split the song into drums, bass, other, vocals. -d auto is the default.
+.\build\demucs\Release\demucs-onnx.exe ".\Boulder going.wav" -m ".\models\htdemucs.onnx" -o ".\outputs"
+
+# Then split its drum stem; start with 30 seconds and a new output directory.
+.\build\Release\drumsep-onnx.exe ".\outputs\Boulder going\drums.wav" -o ".\outputs\Boulder going\drum_gpu" --limit 30
+
+# Same excerpt/settings on CPU, for comparison.
+.\build\Release\drumsep-onnx.exe ".\outputs\Boulder going\drums.wav" -o ".\outputs\Boulder going\drum_cpu" --limit 30 --device cpu
+
+# Inspect the model/backend without separating audio.
+.\build\Release\drumsep-onnx.exe --inspect
+```
+
+The Mac equivalent from inside `StemHandler` is:
+
+```bash
+./build/demucs/demucs-onnx "song.wav" -m models/htdemucs.onnx -o outputs
+./build/drumsep-onnx "outputs/song/drums.wav" -o "outputs/song/drum_gpu" --limit 30
+./build/drumsep-onnx --inspect
+```
+
+MDX23C outputs float32 stereo WAVs at 44.1 kHz: `kick`, `snare`, `toms`,
+`hi_hat`, `ride`, and `crash`. The model card lists five stems, but the pinned
+graph actually has six. The adapter uses the checkpoint's 2048-point FFT,
+512-sample hop, periodic Hann window, reflected center padding, and predicted
+spectrogram output (not an additional mask multiplication). Chunk overlap
+defaults to factor 4; `--overlap 2` reduces inference work at a possible quality
+cost. Stems are streamed to disk without independent gain normalization.
+Existing stems are never overwritten by the drum tool; choose a new directory
+for another run. Partial drum files are kept separate until separation completes.
+
+For actual validation, compare CPU/GPU runs on the same excerpt, listen to each
+stem, check durations/levels, and exercise silence, short clips, 48/96 kHz WAVs,
+and accented filenames. These end-to-end checks are left to the user. DSP-only
+checks can be built and run separately:
+
+```bash
+cmake --build StemHandler/build --config Release --target stem-dsp-test demucs_dsp_test
+ctest --test-dir StemHandler/build -C Release --output-on-failure
+```
+
+For an existing runtime or offline setup, add
+`-DONNXRUNTIME_ROOT=/absolute/path/to/runtime` when configuring. That directory
+must contain `include/` and `lib/` for the target platform. Use an SDK with the
+matching GPU provider and its dependencies; for a CPU-only custom SDK add
+`-DSTEM_ENABLE_GPU=OFF`. Windows DirectML SDKs also need the DirectML development
+headers on the include path. A Linux CUDA SDK enables automatic CUDA selection.
+The root plugin build now includes the separator targets and downloads the native
+runtime automatically. The standalone `StemHandler` build is still available.
+
+Your existing matching `htdemucs.onnx` and `htdemucs.json` are preserved. New
+checkouts still need these files; see the
+[Demucs export instructions](third_party/demucs-onnx/models/README.md),
+then pass the ONNX path with `-m`. The drum model comes from
+[HOT-Step CPP SuperSep](https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep),
+revision `440487b8300dcd61453cc52ec244a38150b03456`, SHA-256
+`dd94f6605e1ff42b11b6d7232117fb25ae24870613d25d8a6d083e2fd868b01d`.
+Its MDX23C checkpoint is credited to aufr33 and jarredou. The publisher labels
+conversion/packaging MIT and states that original weight terms apply separately.
+The FFT/WAV/resampling helpers come from the MIT-licensed demucs-onnx submodule.
+Project-owned session and build-tree adapters leave that submodule unmodified.
+The integrated root build connects both tools to the Input/Loudness analysis workflow.
+
 ## Team workflow
 
 - Edit code in `Juice/Source/`. Add new source files to `target_sources` in the root `CMakeLists.txt`.
@@ -55,3 +211,146 @@ Run the build command only after configuration succeeds. If the generator is una
 - Commit source and shared configuration; keep generated build output and personal IDE settings out of Git.
 - Use feature branches and pull requests. Verify changes on both Windows and macOS before merging when possible.
 - Pull changes and rebuild. Rerun CMake configuration when build settings or dependencies change.
+
+
+## Packaged separation and Track comparisons
+
+The root CMake build now builds both separator executables and bundles their
+runtime libraries and verified model files with each plugin/app. No developer
+drive paths are used at runtime. First builds need internet access for JUCE,
+the ARA SDK, ONNX Runtime and models. Model downloads are pinned to immutable
+revisions and SHA-256 hashes. Matching files already in `StemHandler/models`
+are reused; otherwise the build downloads them into `<build>/models`.
+
+Build on Windows (Visual Studio 2026, x64):
+
+```powershell
+cmake -S . -B build/windows-integrated -G "Visual Studio 18 2026" -A x64
+cmake --build build/windows-integrated --config Release --target Juice_Standalone Juice_VST3 TrackTests --parallel 4
+ctest --test-dir build/windows-integrated -C Release --output-on-failure
+cpack --config build/windows-integrated/CPackConfig.cmake -C Release -B build/packages
+```
+
+Build on macOS with the default Makefiles generator (Xcode command-line tools):
+
+```bash
+cmake -S . -B build/mac-integrated -DCMAKE_BUILD_TYPE=Release
+cmake --build build/mac-integrated --target Juice_Standalone Juice_VST3 Juice_AU TrackTests --parallel 4
+ctest --test-dir build/mac-integrated --output-on-failure
+cpack --config build/mac-integrated/CPackConfig.cmake -C Release -B build/packages
+```
+
+For a universal Mac build, set `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`.
+The existing runtime selection uses the universal SDK for that build.
+
+The archive contains VST3 (plus AU on Mac) and Standalone folders. Install the
+complete `Juice.vst3` bundle in the DAW's VST3 folder; on Mac, install the complete
+`Juice.component` in the Components folder. Windows standalone users keep the
+executable and its adjacent `MixPluginResources` folder together. Mac app/plugin
+bundles and Windows VST3 bundles contain resources in
+`Contents/Resources/MixPluginResources`. Plugin installation no longer happens
+automatically as a side effect of compiling. Use Release for distribution.
+
+`MixPluginResources/tools` holds the platform-native helpers and runtime libraries;
+`models` holds both ONNX models and the Demucs JSON sidecar. Tool libraries on
+Mac are resolved relative to the helper executable. The build ad-hoc signs the
+assembled Mac bundles for local development. Public Mac distribution still needs
+Developer ID signing/notarization; that requires the team's credentials and must
+be validated on a Mac. Model provenance is included in the resources' licenses
+directory; review the original weight terms before redistribution.
+
+Stems are written to a fresh UUID subfolder under the user's application-data
+`Juice/stems` directory (on Mac: `~/Library/Application Support/Juice/stems`).
+These are retained for inspection/reuse. No files are written into the installed
+plugin. Resource lookup is relative to the loaded plugin module, not the DAW
+working directory. TrackAnalysis constructs Track on a dedicated background worker,
+never on the UI/audio thread. Selecting another reference invalidates old results;
+cancelling a run kills its active helper and frees the worker for the next request.
+
+### Using Track
+
+`Analyzer/Track.h` contains the API and is available through the
+`JuiceAnalyzer` CMake target, linked to the plugin. Track's declarations and member
+variables are in `Track.h`; its constructor and function implementations are in `Track.cpp`.
+
+```cpp
+Track reference{referenceWav}; // Runs both separators, then analyzes all stems.
+using Stem = Track::Stem;
+
+double vocalVsBass{reference.getRelativeLoudnessDb(Stem::vocals, Stem::bass)};
+double vocalVsMix{reference.getStemToMixRatioDb(Stem::vocals)};
+double vocalShare{reference.getEnergyShare(Stem::vocals)};
+auto ranked{reference.getLoudnessRanking()};
+auto rankedDrums{reference.getLoudnessRanking(true)};
+auto delta{userTrack.getStemDeltas(reference)};
+auto drumDelta{userTrack.getStemDeltas(reference, true)};
+```
+
+- Ratios and anchor-relative differences use RMS dBFS subtraction. Positive means
+  the first source is louder by RMS. `getRatioDb(a, b)` also accepts any two
+  analyzed ProWavs. Silent/empty inputs have no finite ratio and throw.
+- Energy share uses channel-averaged linear mean-square power. The four main
+  stems sum to 100%; drum parts use a separate six-part total. It is a share of
+  summed stem power, not measured mix power. Silence has 0% share unless the
+  whole group is silent, in which case the percentage is undefined and throws.
+- Ranking sorts integrated LUFS descending, preserves deterministic order for
+  ties, and puts negative-infinity (below-gate/silent) measurements last.
+- Per-stem deltas are absolute RMS differences: this Track minus reference.
+  Each result includes its stem/name and an optional `rmsDb`; no value means one
+  or both stems are silent. This is not automatic loudness matching.
+- Empty ProWavs can be detected with `isAnalyzed()`. RMS retains its real dB
+  value instead of JUCE's display floor, so quiet signals compare correctly.
+- ProWav declarations are in `ProWav.h` and implementations in `ProWav.cpp`.
+  `getTruePeakDbTP()` returns the maximum true peak across channels.
+  `getMomentaryLoudness()` returns a const reference to timestamped 400 ms LUFS
+  readings, updated every 100 ms and at the file end. Timestamps mark window
+  ends; clips shorter than 400 ms have an empty history. Silent windows return
+  negative infinity. Integrated LUFS and true peak use the same analyzer state.
+- A Track requires stems of matching duration (1 ms tolerance for resampling).
+  Callers must also ensure they cover the same starting point/time window;
+  equal durations alone cannot establish alignment. Across different songs,
+  choose comparable sections before interpreting the deltas.
+- `Track{mixWav, stemDirectory}` reuses existing stems without rerunning models.
+  The directory must contain vocals/bass/other/drums.wav and a `drum_stems`
+  subfolder with crash/hi_hat/kick/ride/snare/toms.wav. This also supports
+  already-separated user material and deterministic tests.
+- Track itself uses the helpers' WAV input support. The plugin's TrackAnalysis
+  service snapshots imported mono/stereo files into temporary float32 WAVs, so
+  file formats supported by the existing chooser work without manual conversion.
+  Temporary input snapshots are removed after the job; separated stems are retained.
+
+`TrackTests` checks synthetic audio measurements, ratios, shares, ranking,
+deltas, and empty/silent/mismatched inputs. Run `TrackTests --resources` to check
+packaged models and helper-library loading. `TrackTests --separate` performs a
+one-second end-to-end model test and retains generated stems in the user-data
+folder; this is intentionally not part of the fast CTest suite.
+
+
+### Test the plugin analysis workflow
+
+1. Build `Juice_Standalone` and/or `Juice_VST3` with the root integrated build.
+2. Open the standalone app or the complete VST3 bundle in a DAW.
+3. On Input, choose **Load Reference...** and wait for its waveform.
+4. Click **Analyze reference**, or go to Loudness and use that button.
+5. On Loudness, **Load user mix...** selects a second audio file and runs the
+   same two-stage separation and analysis. Reference and mix jobs are queued
+   sequentially to avoid loading both models on the GPU at once.
+6. Wait for **Ready**. Start with short excerpts: CPU fallback/model startup
+   can make long files slow. Cancelling remains available during separation.
+7. Select any main/drum stem and an anchor. The scrollable report shows peak,
+   true peak, RMS, integrated and momentary LUFS, reference/mix differences,
+   ratios, energy share, ranking, and every stem's RMS delta.
+8. Move the time slider to inspect momentary LUFS. The graph uses blue for
+   reference and orange for the user mix; it displays -80 to +10 LUFS.
+   Values outside that display range are still available in the report.
+
+A new reference clears old reference analysis. Results survive closing/reopening
+the editor within the same plugin instance. The Cancel button cancels both queued
+or active analyses. Errors appear in the report and allow a new attempt.
+Analysis is not persisted across DAW sessions yet. The user-mix import workflow
+is connected; assigning separate DAW recordings to labeled stems remains future
+input work. Use matching excerpts for meaningful comparisons.
+
+`TrackTests --service` tests the same background service used by the plugin,
+including real model inference, temporary WAV export, cancellation and recovery.
+It is an opt-in integration test, since inference can take minutes.
