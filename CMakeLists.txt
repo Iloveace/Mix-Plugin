@@ -80,6 +80,7 @@ target_sources(Juice PRIVATE
     Juice/Source/DynamicsPage.h
     Juice/Source/SpectrumAnalyzer.cpp
     Juice/Source/SpectrumAnalyzer.h
+    Juice/Source/FrequencyBands.h
 )
 
 target_compile_features(Juice PUBLIC cxx_std_17)

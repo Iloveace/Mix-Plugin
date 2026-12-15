@@ -21,7 +21,7 @@ JuiceAudioProcessorEditor::JuiceAudioProcessorEditor (JuiceAudioProcessor& p) : 
     inputPage (p),
     loudnessPage(p),
     dynamicsPage(),
-    frequencyPage(),
+    frequencyPage(p),
 
     // TODO: Add attachments to this init list.
     recordButtonAttachment(audioProcessor.getState(), "record", inputPage.getSourceRecordButton())

@@ -17,14 +17,44 @@ std::vector<float> SpectrumAnalyzer::analyze (const juce::AudioBuffer<float>& au
     const int numSamples  = audio.getNumSamples();
     const int numChannels = audio.getNumChannels();
 
+    // safety check that ensures given audio is long enough
     if (numSamples < fftSize || numChannels == 0)
     {
         return average;
     }
-    const int hop = fftSize / 2;
-    int numFrames = 0;
-    return average;
 
+    const int hop = fftSize / 2;
+    float numFrames = 0;
+    for (int start = 0; start + fftSize <= numSamples; start += hop)
+    {
+        // create our data vector, twice the size due to JUCE fft requirements
+        std::vector<float> fftData (2 * fftSize, 0.0f);
+
+        for (int i = 0; i < fftSize; i++)
+        {
+            fftData[i] = audio.getSample (0, start + i);
+        }
+
+        // perform FFT on gathered samples using an appropriate window function
+        window.multiplyWithWindowingTable (fftData.data(), fftSize);
+        fft.performFrequencyOnlyForwardTransform (fftData.data());
+
+        for (int bin = 0; bin < numBins; ++bin)
+        {
+            average[bin] += fftData[bin];
+        }
+        // increment frame count for average calculation later
+        ++numFrames;
+    }
+
+    // final loop takes the total magnitudes, averages them per bin, then converts them to dB for analysis
+    for (int bin = 0; bin < numBins; ++bin)
+    {
+        float averageMagnitude = average[bin] / numFrames;   // sum -> average
+        average[bin] = juce::Decibels::gainToDecibels (averageMagnitude);
+    }
+
+    return average;
 }
 
 float SpectrumAnalyzer::binToFrequency (int bin,  double sampleRate)

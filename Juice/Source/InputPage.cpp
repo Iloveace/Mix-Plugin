@@ -47,13 +47,19 @@ InputPage::InputPage (JuiceAudioProcessor& p)
     // stem separation config
     analysisHint.setText("Results on the Loudness tab", juce::dontSendNotification);
 
-    stemToggle.onClick = [this]
+    auto updateStem = [this]
     {
+        const bool enabled = stemToggle.getToggleState();
+        stemSelector.setEnabled (enabled);
+        processor.setSelectedStem (enabled ? stemSelector.getText() : "Other");
         if (stemToggle.getToggleState())
             processor.analyzeReference();
         else
             processor.getTrackAnalysis().cancel(TrackAnalysis::Source::reference);
     };
+
+    stemToggle.onClick    = updateStem;
+    stemSelector.onChange = updateStem;
 
     addAndMakeVisible (stemToggle);
     addAndMakeVisible (analysisHint);

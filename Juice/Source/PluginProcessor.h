@@ -109,6 +109,10 @@ public:
     void stopReferencePlayback()                        { referencePlaying = false; }
     bool isReferencePlaying() const noexcept            { return referencePlaying.load(); }
 
+    // Allows stem info to be taken from input page and utilized elsewhere
+    void setSelectedStem (const juce::String& stem)     { selectedStem = stem; }
+    juce::String getSelectedStem() const                { return selectedStem; }
+
 private:
     //==============================================================================
     // Runs on the message thread. Used to flip the "record" parameter off when
@@ -165,6 +169,8 @@ private:
                                   double originalRate, juce::String name, int generation);   // background thread
     void publishReferenceFailure (int generation, const juce::String& name, const juce::String& message);
     void onSampleRateChanged();
+
+    juce::String selectedStem { "Other" };
 
     // Keep this LAST: members are destroyed in reverse order, so the pool (and any running job)
     // is shut down before the things the jobs use.
