@@ -39,4 +39,5 @@ private:
     // stem separation
     juce::ToggleButton stemToggle { "Analyze reference" };
     juce::Label analysisHint{};
+    juce::ComboBox stemSelector;
 };

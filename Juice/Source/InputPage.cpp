@@ -139,13 +139,3 @@ void InputPage::resized()
 }
 
 
-// Message thread, 10 times a second: the playback can end on its own (end of file),
-// so the button asks the processor what's going on rather than remembering it itself.
-void InputPage::timerCallback()
-{
-    const bool playing  = processor.isReferencePlaying();
-    const bool hasAudio = processor.getReferenceTrack().status == JuiceAudioProcessor::ReferenceTrack::Status::ready;
-
-    referencePlayButton.setButtonText (playing ? "Stop" : "Play");
-    referencePlayButton.setEnabled (playing || hasAudio);
-}
