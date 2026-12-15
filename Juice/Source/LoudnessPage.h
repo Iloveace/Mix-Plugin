@@ -13,12 +13,10 @@ public:
 private:
     void timerCallback() override;
     void refresh();
-    void chooseMix();
     void drawHistory(juce::Graphics& g, const ProWav* audio, juce::Colour colour);
 
     JuiceAudioProcessor& processor;
-    juce::TextButton analyzeReferenceButton{"Analyze reference"};
-    juce::TextButton loadMixButton{"Load user mix..."};
+    juce::TextButton analyzeButton{"Analyze"};
     juce::TextButton cancelButton{"Cancel analysis"};
     juce::ComboBox stemSelector{};
     juce::ComboBox anchorSelector{};
@@ -26,9 +24,9 @@ private:
     juce::Slider historyTime{};
     juce::TextEditor report{};
     juce::Rectangle<int> historyBounds{};
-    std::unique_ptr<juce::FileChooser> chooser{};
-    TrackAnalysis::Snapshot reference{}, mix{};
-    int referenceRevision{-1}, mixRevision{-1};
+    TrackAnalysis::Snapshot reference{};
+    JuiceAudioProcessor::RecordingAnalysis recording{};
+    int referenceRevision{-1}, recordingRevision{-1};
     JuiceAudioProcessor::ReferenceTrack::Status inputStatus{
         JuiceAudioProcessor::ReferenceTrack::Status::empty};
     bool dirty{true};

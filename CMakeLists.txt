@@ -55,7 +55,7 @@ juce_add_plugin(Juice
     IS_ARA_EFFECT TRUE
 
     # Keep installation explicit; resources must be bundled before copying/signing.
-    COPY_PLUGIN_AFTER_BUILD FALSE
+    COPY_PLUGIN_AFTER_BUILD TRUE
     FORMATS ${PLUGIN_FORMATS}
 )
 
