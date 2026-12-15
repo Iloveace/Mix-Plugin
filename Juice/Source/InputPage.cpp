@@ -32,6 +32,18 @@ InputPage::InputPage (JuiceAudioProcessor& p)
     addAndMakeVisible (referenceLoadButton);
     addAndMakeVisible (referenceWaveform);
 
+    referencePlayButton.onClick = [this]
+    {
+        if (processor.isReferencePlaying())
+            processor.stopReferencePlayback();
+        else
+            processor.startReferencePlayback();
+
+        timerCallback();                // update the button text straight away
+    };
+    addAndMakeVisible (referencePlayButton);
+    startTimerHz (10);                  // check 10 times a second whether playback ended by itself
+
     // stem separation config
     stemSelector.addItemList ({ "Drums", "Bass", "Vocals", "Guitar", "Piano", "Other" }, 1);
     stemSelector.setSelectedId (1, juce::dontSendNotification);
@@ -95,7 +107,22 @@ void InputPage::resized()
 
     referenceHeading.setBounds (right.removeFromTop (30));
     right.removeFromTop (8);
-    referenceLoadButton.setBounds (right.removeFromTop (36).removeFromLeft (150));
+    auto referenceButtons = right.removeFromTop (36);
+    referenceLoadButton.setBounds (referenceButtons.removeFromLeft (150));
+    referenceButtons.removeFromLeft (8);
+    referencePlayButton.setBounds (referenceButtons.removeFromLeft (80));
     right.removeFromTop (8);
     referenceWaveform.setBounds (right);
+}
+
+
+// Message thread, 10 times a second: the playback can end on its own (end of file),
+// so the button asks the processor what's going on rather than remembering it itself.
+void InputPage::timerCallback()
+{
+    const bool playing  = processor.isReferencePlaying();
+    const bool hasAudio = processor.getReferenceTrack().status == JuiceAudioProcessor::ReferenceTrack::Status::ready;
+
+    referencePlayButton.setButtonText (playing ? "Stop" : "Play");
+    referencePlayButton.setEnabled (playing || hasAudio);
 }
