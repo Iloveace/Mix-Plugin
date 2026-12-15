@@ -1,5 +1,14 @@
 # Generated build directories
 /build/
+/build-analyzer/
+/StemHandler/build/
+/StemHandler/.venv/
+/StemHandler/models/*.onnx
+/StemHandler/models/*.download
+/StemHandler/outputs/
+/StemHandler/*.wav
+/StemHandler/onnxruntime.zip
+/StemHandler/third_party/onnxruntime-*/
 /cmake-build-*/
 /debug.log
 

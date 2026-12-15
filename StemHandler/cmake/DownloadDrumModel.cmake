@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.22)
+if(NOT DESTINATION)
+    message(FATAL_ERROR "DESTINATION is required")
+endif()
+file(MAKE_DIRECTORY "${DESTINATION}")
+set(_model "${DESTINATION}/mdx23c_drumsep.onnx")
+set(_sha dd94f6605e1ff42b11b6d7232117fb25ae24870613d25d8a6d083e2fd868b01d)
+if(EXISTS "${_model}")
+    file(SHA256 "${_model}" _existing)
+    if(_existing STREQUAL _sha)
+        message(STATUS "MDX23C model already present and verified")
+        return()
+    endif()
+endif()
+file(DOWNLOAD
+    https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/mdx23c_drumsep.onnx
+    "${_model}.download" EXPECTED_HASH "SHA256=${_sha}" TLS_VERIFY ON SHOW_PROGRESS)
+file(RENAME "${_model}.download" "${_model}")

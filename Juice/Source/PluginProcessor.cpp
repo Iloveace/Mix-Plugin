@@ -203,6 +203,30 @@ void JuiceAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     wasRecording = recordNow;
+
+    // Reference playback: replace the output with the reference track.
+    // Comes after recording, so the recording still captures the DAW's input.
+    if (referencePlaying.load())
+    {
+        if (restartPlayback.exchange (false))           // the message thread asked for a fresh start
+            filePlayHeadPosition = 0;
+
+        const auto* source  = playbackBuffer.load();
+        const int remaining = source->getNumSamples() - filePlayHeadPosition;
+        const int toCopy    = juce::jlimit (0, buffer.getNumSamples(), remaining);
+
+        for (int ch = 0; ch < totalNumOutputChannels; ++ch)
+        {
+            const int sourceCh = juce::jmin (ch, source->getNumChannels() - 1);   // a mono file plays on both sides
+            buffer.copyFrom (ch, 0, *source, sourceCh, filePlayHeadPosition, toCopy);
+            buffer.clear (ch, toCopy, buffer.getNumSamples() - toCopy);           // silence after the end
+        }
+
+        filePlayHeadPosition += toCopy;
+
+        if (filePlayHeadPosition >= source->getNumSamples())
+            referencePlaying = false;                   // reached the end
+    }
 }
 
 //==============================================================================
@@ -262,11 +286,13 @@ JuiceAudioProcessor::ReferenceTrack JuiceAudioProcessor::getReferenceTrack() con
 
 void JuiceAudioProcessor::loadAudioFile (const juce::File& file)
 {
+    trackAnalysis.clear(TrackAnalysis::Source::reference);
     const int generation = ++loadGeneration;
 
     {
         // Show "loading" straight away and drop the previous reference.
         const juce::ScopedLock sl (referenceLock);
+        selectedReferenceFile = file;
         ReferenceTrack t;
         t.status   = ReferenceTrack::Status::loading;
         t.fileName = file.getFileName();
@@ -276,6 +302,18 @@ void JuiceAudioProcessor::loadAudioFile (const juce::File& file)
 
     isFileLoaded = false;
     loadPool.addJob ([this, file, generation] { loadReferenceJob (file, generation); });
+}
+
+void JuiceAudioProcessor::analyzeReference()
+{
+    juce::File file{};
+    {
+        const juce::ScopedLock guard{referenceLock};
+        if (reference.status != ReferenceTrack::Status::ready)
+            return;
+        file = selectedReferenceFile;
+    }
+    trackAnalysis.start(TrackAnalysis::Source::reference, file);
 }
 
 void JuiceAudioProcessor::loadReferenceJob (juce::File file, int generation)
@@ -423,4 +461,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout JuiceAudioProcessor::createP
 {
     // Version hint of one for now.
     return {std::make_unique<juce::AudioParameterBool>(juce::ParameterID {"record", 1}, "Record", false)};
+}
+
+// Reference playback (message thread). Hands the audio thread a pointer to the reference audio.
+void JuiceAudioProcessor::startReferencePlayback()
+{
+    const auto ref = getReferenceTrack();               // takes the lock: fine, we're on the message thread
+
+    if (ref.status != ReferenceTrack::Status::ready || ref.audio == nullptr)
+        return;                                         // nothing loaded yet
+
+    previousPlaybackAudio = playbackAudio;              // don't free the old buffer yet: the audio thread
+    // may be in the middle of a block reading it
+    playbackAudio  = ref.audio;                         // we own the new one now
+    playbackBuffer = playbackAudio.get();               // plain pointer for the audio thread
+    restartPlayback  = true;                            // "go back to the start"
+    referencePlaying = true;                            // flip the switch LAST, once everything is ready
 }

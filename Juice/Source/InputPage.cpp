@@ -32,23 +32,52 @@ InputPage::InputPage (JuiceAudioProcessor& p)
     addAndMakeVisible (referenceLoadButton);
     addAndMakeVisible (referenceWaveform);
 
+    referencePlayButton.onClick = [this]
+    {
+        if (processor.isReferencePlaying())
+            processor.stopReferencePlayback();
+        else
+            processor.startReferencePlayback();
+
+        timerCallback();                // update the button text straight away
+    };
+    addAndMakeVisible (referencePlayButton);
+    startTimerHz (10);                  // check 10 times a second whether playback ended by itself
+
     // stem separation config
-    stemSelector.addItemList ({ "Drums", "Bass", "Vocals", "Guitar", "Piano", "Other" }, 1);
-    stemSelector.setSelectedId (1, juce::dontSendNotification);
-    stemSelector.setEnabled (false);   // greyed out until the toggle is on
+    analysisHint.setText("Results on the Loudness tab", juce::dontSendNotification);
 
     auto updateStem = [this]
     {
         const bool enabled = stemToggle.getToggleState();
         stemSelector.setEnabled (enabled);
         processor.setSelectedStem (enabled ? stemSelector.getText() : "Other");
+        if (stemToggle.getToggleState())
+            processor.analyzeReference();
+        else
+            processor.getTrackAnalysis().cancel(TrackAnalysis::Source::reference);
     };
 
     stemToggle.onClick    = updateStem;
     stemSelector.onChange = updateStem;
 
     addAndMakeVisible (stemToggle);
-    addAndMakeVisible (stemSelector);
+    addAndMakeVisible (analysisHint);
+    stemToggle.setEnabled(false);
+    startTimerHz(5);
+}
+
+void InputPage::timerCallback()
+{
+    const auto analysis{processor.getTrackAnalysis().get(TrackAnalysis::Source::reference)};
+    const bool running{analysis.status == TrackAnalysis::Status::running};
+    stemToggle.setEnabled(running || processor.getReferenceTrack().status
+        == JuiceAudioProcessor::ReferenceTrack::Status::ready);
+    stemToggle.setToggleState(running, juce::dontSendNotification);
+    stemToggle.setButtonText(running ? "Cancel analysis" : "Analyze reference");
+    analysisHint.setText(analysis.status == TrackAnalysis::Status::failed
+        ? "Analysis failed - see Loudness tab" : "Results on the Loudness tab",
+        juce::dontSendNotification);
 }
 
 void InputPage::chooseReferenceFile()
@@ -58,13 +87,14 @@ void InputPage::chooseReferenceFile()
                                                        processor.getReferenceFileWildcard());
 
     // Async: the dialog doesn't block the plugin. The callback runs later on the message thread.
+    juce::Component::SafePointer<InputPage> safe{this};
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this] (const juce::FileChooser& chooser)
+                              [safe] (const juce::FileChooser& chooser)
                               {
                                   const auto file = chooser.getResult();
 
-                                  if (file.existsAsFile())
-                                      processor.loadAudioFile (file);
+                                  if (safe && file.existsAsFile())
+                                      safe->processor.loadAudioFile (file);
                               });
 }
 
@@ -84,7 +114,7 @@ void InputPage::resized()
     area.removeFromBottom (12);
     stemToggle.setBounds (stemRow.removeFromLeft (150));
     stemRow.removeFromLeft (10);                   // gap between controls
-    stemSelector.setBounds (stemRow.removeFromLeft (120));
+    analysisHint.setBounds(stemRow);
 
     // two columns: source on the left, reference on the right
     const int columnWidth = (area.getWidth() - 16) / 2;
@@ -100,7 +130,22 @@ void InputPage::resized()
 
     referenceHeading.setBounds (right.removeFromTop (30));
     right.removeFromTop (8);
-    referenceLoadButton.setBounds (right.removeFromTop (36).removeFromLeft (150));
+    auto referenceButtons = right.removeFromTop (36);
+    referenceLoadButton.setBounds (referenceButtons.removeFromLeft (150));
+    referenceButtons.removeFromLeft (8);
+    referencePlayButton.setBounds (referenceButtons.removeFromLeft (80));
     right.removeFromTop (8);
     referenceWaveform.setBounds (right);
+}
+
+
+// Message thread, 10 times a second: the playback can end on its own (end of file),
+// so the button asks the processor what's going on rather than remembering it itself.
+void InputPage::timerCallback()
+{
+    const bool playing  = processor.isReferencePlaying();
+    const bool hasAudio = processor.getReferenceTrack().status == JuiceAudioProcessor::ReferenceTrack::Status::ready;
+
+    referencePlayButton.setButtonText (playing ? "Stop" : "Play");
+    referencePlayButton.setEnabled (playing || hasAudio);
 }
