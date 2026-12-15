@@ -25,6 +25,7 @@ private:
     JuiceAudioProcessor& processor;
 
     juce::Label title;
+    juce::ComboBox stemSelector;
     juce::TextButton analyzeButton { "Analyze" };
 
     std::vector<float> userSpec;
