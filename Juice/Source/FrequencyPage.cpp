@@ -3,6 +3,7 @@
 //
 #include "FrequencyPage.h"
 #include "PluginProcessor.h"
+#include "Resampler.h"
 #include <algorithm>
 #include <cmath>
 
@@ -39,6 +40,72 @@ FrequencyPage::FrequencyPage (JuiceAudioProcessor& p)
 
     analyzeButton.onClick = [this] { runAnalysis(); };
     addAndMakeVisible (analyzeButton);
+    for (int i{}; i <= static_cast<int>(Track::Stem::toms); ++i)
+        stemSelector.addItem(Track::getStemName(static_cast<Track::Stem>(i)), i + 1);
+    stemSelector.setSelectedId(1, juce::dontSendNotification);
+    stemSelector.onChange = [this] { runAnalysis(); };
+    addAndMakeVisible(stemSelector);
+    comparisonSelector.addItem("Analyzed user mix", 1);
+    comparisonSelector.addItem("Recording (full mix)", 2);
+    comparisonSelector.setSelectedId(1, juce::dontSendNotification);
+    comparisonSelector.onChange = [this] { runAnalysis(); };
+    addAndMakeVisible(comparisonSelector);
+    statusMessage = "Choose a stem and click Analyze. Separate tracks on Input / Loudness first.";
+    startTimerHz(5);
+}
+
+FrequencyPage::~FrequencyPage()
+{
+    stopTimer();
+    ++generation;
+    analysisPool.removeAllJobs(true, -1);
+}
+
+void FrequencyPage::invalidateAnalysis()
+{
+    ++generation;
+    pending = false;
+    hasAnalysis = false;
+    userSpec.clear();
+    refSpec.clear();
+    bandResults.clear();
+    const juce::ScopedLock guard{resultLock};
+    completed.reset();
+}
+
+void FrequencyPage::timerCallback()
+{
+    const auto ref{processor.getTrackAnalysis().get(TrackAnalysis::Source::reference)};
+    const auto mix{processor.getTrackAnalysis().get(TrackAnalysis::Source::mix)};
+    const auto input{processor.getReferenceTrack()};
+    if (referenceRevision != ref.revision || mixRevision != mix.revision || inputRevision != input.revision)
+    {
+        const bool refresh{pending || hasAnalysis};
+        referenceRevision = ref.revision;
+        mixRevision = mix.revision;
+        inputRevision = input.revision;
+        invalidateAnalysis();
+        statusMessage = "Track changed. Choose a stem and click Analyze.";
+        if (refresh) runAnalysis();
+        repaint();
+    }
+    std::optional<Result> result;
+    {
+        const juce::ScopedLock guard{resultLock};
+        result.swap(completed);
+    }
+    if (!result || result->generation != generation.load()) return;
+    pending = false;
+    statusMessage = result->error;
+    if (result->error.isEmpty())
+    {
+        refSpec = std::move(result->reference);
+        userSpec = std::move(result->mix);
+        analyzedSampleRate = result->sampleRate;
+        hasAnalysis = true;
+        if (!userSpec.empty()) bandResults = compareBands(userSpec, refSpec, currentStem, analyzedSampleRate);
+    }
+    repaint();
 }
 
 void FrequencyPage::resized()
@@ -52,6 +119,12 @@ void FrequencyPage::resized()
 
     area.removeFromTop (12);
 
+    auto controls = area.removeFromTop(28);
+    stemSelector.setBounds(controls.removeFromLeft(160));
+    controls.removeFromLeft(12);
+    comparisonSelector.setBounds(controls.removeFromLeft(210));
+    area.removeFromTop(12);
+
     plotBounds  = area.removeFromTop (static_cast<int> (area.getHeight() * 0.60f));
     area.removeFromTop (12);
     bandsBounds = area;
@@ -59,55 +132,95 @@ void FrequencyPage::resized()
 
 void FrequencyPage::runAnalysis()
 {
-    // 1. Reference snapshot (locked, safe)
-    const auto ref = processor.getReferenceTrack();
-    if (ref.status != JuiceAudioProcessor::ReferenceTrack::Status::ready || ref.audio == nullptr)
+    invalidateAnalysis();
+    const auto stem{static_cast<Track::Stem>(stemSelector.getSelectedId() - 1)};
+    currentStem = Track::getStemName(stem);
+    const bool recording{comparisonSelector.getSelectedId() == 2};
+    const auto reference{processor.getTrackAnalysis().get(TrackAnalysis::Source::reference)};
+    const auto mix{processor.getTrackAnalysis().get(TrackAnalysis::Source::mix)};
+    const auto input{processor.getReferenceTrack()};
+    referenceRevision = reference.revision;
+    mixRevision = mix.revision;
+    inputRevision = input.revision;
+
+    std::shared_ptr<const juce::AudioBuffer<float>> recordingAudio;
+    const double recordingRate{processor.getRecordingSampleRate()};
+    if (recording)
     {
-        hasAnalysis = false;
-        statusMessage = "Reference track is not loaded yet.";
+        if (stem != Track::Stem::fullMix)
+            statusMessage = "Recordings have no separated stems. Choose Full mix or Analyzed user mix.";
+        else if (processor.getState().getRawParameterValue("record")->load() > 0.5f)
+            statusMessage = "Stop recording before analyzing it.";
+        else if (processor.getRecordedLength() < SpectrumAnalyzer::fftSize)
+            statusMessage = "Record at least 0.1 seconds, then click Analyze.";
+        else
+        {
+            const auto& source{processor.getRecordingBuffer()};
+            const int count{std::min(processor.getRecordedLength(), source.getNumSamples())};
+            auto copy{std::make_shared<juce::AudioBuffer<float>>(source.getNumChannels(), count)};
+            for (int ch{}; ch < source.getNumChannels(); ++ch) copy->copyFrom(ch, 0, source, ch, 0, count);
+            recordingAudio = std::move(copy);
+        }
+        if (!recordingAudio) { repaint(); return; }
+    }
+    if (!reference.track && (stem != Track::Stem::fullMix || !input.original))
+    {
+        statusMessage = "Separate the reference on Input / Loudness before analyzing this stem.";
         repaint();
         return;
     }
-
-    // 2. Recording: copy only the valid part
-    const int len = processor.getRecordedLength();
-    if (len < SpectrumAnalyzer::fftSize)
+    pending = true;
+    statusMessage = "Loading stem and analyzing frequencies...";
+    const int request{generation.load()};
+    analysisPool.addJob([this, request, stem, reference, mix, input, recordingAudio, recordingRate, recording]
     {
-        hasAnalysis = false;
-        statusMessage = "Recording is too short to analyze (record at least ~0.1s).";
-        repaint();
-        return;
-    }
-
-    const auto& rec = processor.getRecordingBuffer();
-    juce::AudioBuffer<float> user (rec.getNumChannels(), len);
-    for (int ch = 0; ch < user.getNumChannels(); ++ch)
-        user.copyFrom (ch, 0, rec, ch, 0, len);
-
-    // 3. Sample rates must match
-    const double sr = ref.sampleRate;
-    if (! juce::approximatelyEqual (sr, processor.getRecordingSampleRate()))
-    {
-        hasAnalysis = false;
-        statusMessage = "Sample rate mismatch between recording and reference.";
-        repaint();
-        return;
-    }
-
-    // 4. Analyze both, compare bands
-    SpectrumAnalyzer analyzer;
-    userSpec = analyzer.analyze (user);
-    refSpec  = analyzer.analyze (*ref.audio);
-
-    currentStem = processor.getSelectedStem();
-    if (currentStem.isEmpty())
-        currentStem = "Other";
-
-    analyzedSampleRate = sr;
-    bandResults = compareBands (userSpec, refSpec, currentStem, sr);
-    hasAnalysis = true;
-    statusMessage.clear();
-
+        const auto cancelled = [this, request] { return generation.load() != request; };
+        Result result;
+        result.generation = request;
+        try
+        {
+            if (cancelled()) return;
+            std::shared_ptr<const StemAudioCache::Audio> refStem, mixStem;
+            auto refAudio{input.original};
+            double rate{input.originalSampleRate};
+            if (reference.track)
+            {
+                refStem = processor.getStemAudioCache().load(reference.track, stem);
+                refAudio = std::shared_ptr<const juce::AudioBuffer<float>>{refStem, &refStem->samples};
+                rate = refStem->sampleRate;
+            }
+            if (cancelled()) return;
+            auto userAudio{recordingAudio};
+            double userRate{recordingRate};
+            if (!recording && mix.track)
+            {
+                mixStem = processor.getStemAudioCache().load(mix.track, stem);
+                userAudio = std::shared_ptr<const juce::AudioBuffer<float>>{mixStem, &mixStem->samples};
+                userRate = mixStem->sampleRate;
+            }
+            if (cancelled()) return;
+            if (!refAudio || refAudio->getNumSamples() < SpectrumAnalyzer::fftSize)
+                throw std::runtime_error("Reference audio is too short for frequency analysis");
+            // Compare on one frequency grid; downsample to the lower rate.
+            const double commonRate{userAudio ? std::min(rate, userRate) : rate};
+            if (!juce::approximatelyEqual(rate, commonRate))
+                refAudio = Resampler::resample(*refAudio, rate, commonRate, cancelled);
+            if (userAudio && !juce::approximatelyEqual(userRate, commonRate))
+                userAudio = Resampler::resample(*userAudio, userRate, commonRate, cancelled);
+            if (cancelled()) return;
+            if (!refAudio || refAudio->getNumSamples() < SpectrumAnalyzer::fftSize
+                || (userAudio && userAudio->getNumSamples() < SpectrumAnalyzer::fftSize))
+                throw std::runtime_error("Audio is too short at the comparison sample rate");
+            SpectrumAnalyzer analyzer;
+            result.reference = analyzer.analyze(*refAudio, cancelled);
+            if (cancelled()) return;
+            if (userAudio) result.mix = analyzer.analyze(*userAudio, cancelled);
+            result.sampleRate = commonRate;
+        }
+        catch (const std::exception& error) { result.error = error.what(); }
+        const juce::ScopedLock guard{resultLock};
+        if (!cancelled()) completed = std::move(result);
+    });
     repaint();
 }
 
@@ -235,7 +348,8 @@ void FrequencyPage::drawBandComparison (juce::Graphics& g, juce::Rectangle<int> 
     {
         g.setColour (juce::Colours::grey);
         g.setFont (juce::FontOptions (13.0f));
-        g.drawText ("Band comparison (" + processor.getSelectedStem() + ") will appear here.",
+        g.drawText (hasAnalysis ? "Reference only: analyze a user mix on Loudness to compare matching stems."
+                               : "Band comparison (" + currentStem + ") will appear here.",
                     bounds, juce::Justification::centred);
         return;
     }

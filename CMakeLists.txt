@@ -27,7 +27,7 @@ juce_set_ara_sdk_path("${juice_ara_sdk_SOURCE_DIR}")
 
 add_subdirectory(StemHandler)
 
-add_library(JuiceAnalyzer STATIC Analyzer/ProWav.cpp Analyzer/Track.cpp Analyzer/TrackAnalysis.cpp)
+add_library(JuiceAnalyzer STATIC Analyzer/ProWav.cpp Analyzer/Track.cpp Analyzer/TrackAnalysis.cpp Analyzer/StemAudioCache.cpp)
 target_include_directories(JuiceAnalyzer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Analyzer")
 target_compile_features(JuiceAnalyzer PUBLIC cxx_std_17)
 target_compile_definitions(JuiceAnalyzer PUBLIC JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
@@ -102,6 +102,7 @@ target_link_libraries(Juice
 
 
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Analyzer/peakdb.cpp")
 juce_add_console_app(PeakDbTest PRODUCT_NAME "PeakDbTest")
 juce_generate_juce_header(PeakDbTest)
 
@@ -112,14 +113,17 @@ target_compile_definitions(PeakDbTest PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
 )
+endif()
 
 include(cmake/PluginResources.cmake)
 
 include(CTest)
 if(BUILD_TESTING)
     juce_add_console_app(TrackTests PRODUCT_NAME "TrackTests")
-    target_sources(TrackTests PRIVATE Analyzer/tests/TrackTests.cpp)
-    target_link_libraries(TrackTests PRIVATE JuiceAnalyzer)
+    juce_generate_juce_header(TrackTests)
+    target_sources(TrackTests PRIVATE Analyzer/tests/TrackTests.cpp Juice/Source/SpectrumAnalyzer.cpp)
+    target_include_directories(TrackTests PRIVATE Juice/Source)
+    target_link_libraries(TrackTests PRIVATE JuiceAnalyzer juce::juce_dsp)
     add_test(NAME track-comparisons COMMAND TrackTests)
     add_test(NAME track-resource-runtime COMMAND TrackTests --resources)
     if(TARGET stem-dsp-test)

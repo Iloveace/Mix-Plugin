@@ -31,6 +31,9 @@ bool ProWav::isAnalyzed() const
     return analyzed;
 }
 
+const juce::File& ProWav::getFile() const { return sourceFile; }
+double ProWav::getSampleRate() const { return sampleRate; }
+
 double ProWav::getDurationSeconds() const
 {
     return durationSeconds;
@@ -232,6 +235,8 @@ void ProWav::loadAudio(const juce::File& file)
     calculateLoudness(audioBuffer, reader->sampleRate, stereo);
 
     durationSeconds = numSamples / reader->sampleRate;
+    sourceFile = file;
+    sampleRate = reader->sampleRate;
     channels = numChannels;
     analyzed = true;
 

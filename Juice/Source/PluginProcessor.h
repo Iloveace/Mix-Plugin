@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include "TrackAnalysis.h"
+#include "StemAudioCache.h"
 
 #include "juce_core/system/juce_PlatformDefs.h"
 
@@ -100,6 +101,7 @@ public:
     juce::String getReferenceFileWildcard() const       { return formatManager.getWildcardForAllFormats(); }
     void analyzeReference();
     TrackAnalysis& getTrackAnalysis() { return trackAnalysis; }
+    StemAudioCache& getStemAudioCache() { return stemAudioCache; }
 
 
     //==============================================================================
@@ -161,6 +163,7 @@ private:
     ReferenceTrack reference;
     juce::File selectedReferenceFile{}; // Guarded by referenceLock.
     TrackAnalysis trackAnalysis{};
+    StemAudioCache stemAudioCache{};
     std::atomic<int> loadGeneration { 0 };                // bumped to cancel older load / resample jobs
 
     void loadReferenceJob (juce::File file, int generation);                 // background thread

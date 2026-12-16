@@ -98,6 +98,29 @@ continues to use its existing FetchContent setup.
 
 ## Stem separator setup
 
+### Shared stem access from tabs
+
+The processor owns `TrackAnalysis` and `StemAudioCache`. Get a snapshot with
+`processor.getTrackAnalysis().get(TrackAnalysis::Source::reference)` (or `mix`).
+Once `snapshot.track` is non-null, `snapshot.track->getStem(Track::Stem::vocals)`
+returns the shared stem's measurements, file path, and sample rate. Keep the
+snapshot/shared pointer alive while using references into it.
+
+For samples, call `processor.getStemAudioCache().load(snapshot.track, stem)`
+**from a background worker**, as Frequency does. The returned shared, read-only
+`Audio` holds `samples`, `sampleRate`, and the owning Track. Concurrent tabs reuse
+the same buffer. The cache retains at most 256 MiB; buffers actively held by tabs
+can exceed that budget and stay valid after eviction. Oversized buffers are not
+retained once readers release them. No disk loading belongs in the audio callback
+or UI thread. The private full-mix snapshot WAV lives as long as its Track/readers.
+
+Frequency's stem selector supports reference-only spectra and matching analyzed
+user-mix stems. Load/analyze the user mix on Loudness first. The Recording mode
+compares the full mix only. File loading, rate conversion, and FFT work run in the
+background; changed selections/sources cancel obsolete results. Both audio
+channels contribute to the spectrum. Drum-part names currently use the existing
+generic band definitions when no instrument-specific band set is available.
+
 Initialize the shared Demucs source once after cloning:
 
 ```bash

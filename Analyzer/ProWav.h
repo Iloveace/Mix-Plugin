@@ -21,6 +21,8 @@ public:
     bool isAnalyzed() const;
     double getDurationSeconds() const;
     int getNumChannels() const;
+    const juce::File& getFile() const;
+    double getSampleRate() const;
 
     double getPeakDbFS() const;
     double getRmsDbFS() const;
@@ -30,6 +32,8 @@ public:
     const std::vector<MomentaryLoudness>& getMomentaryLoudness() const;
 
 private:
+    juce::File sourceFile{};
+    double sampleRate{};
     bool analyzed{};
     double durationSeconds{};
     int channels{};

@@ -5,13 +5,15 @@
 #pragma once
 #include <JuceHeader.h>
 #include "FrequencyBands.h"
+#include "TrackAnalysis.h"
 
 class JuiceAudioProcessor;
 
-class FrequencyPage : public juce::Component
+class FrequencyPage : public juce::Component, private juce::Timer
 {
 public:
     explicit FrequencyPage (JuiceAudioProcessor& p);
+    ~FrequencyPage() override;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -19,6 +21,15 @@ public:
     void runAnalysis();
 
 private:
+    void timerCallback() override;
+    void invalidateAnalysis();
+    struct Result
+    {
+        int generation{};
+        std::vector<float> reference, mix;
+        double sampleRate{};
+        juce::String error;
+    };
     void drawSpectrumPlot (juce::Graphics& g, juce::Rectangle<int> bounds);
     void drawBandComparison (juce::Graphics& g, juce::Rectangle<int> bounds);
 
@@ -26,6 +37,7 @@ private:
 
     juce::Label title;
     juce::TextButton analyzeButton { "Analyze" };
+    juce::ComboBox stemSelector, comparisonSelector;
 
     std::vector<float> userSpec;
     std::vector<float> refSpec;
@@ -38,6 +50,13 @@ private:
 
     juce::Rectangle<int> plotBounds;
     juce::Rectangle<int> bandsBounds;
+
+    int referenceRevision{-1}, mixRevision{-1}, inputRevision{-1};
+    bool pending{};
+    std::atomic<int> generation{};
+    juce::CriticalSection resultLock;
+    std::optional<Result> completed;
+    juce::ThreadPool analysisPool{1};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FrequencyPage)
 };

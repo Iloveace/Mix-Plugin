@@ -4,6 +4,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <functional>
 
 class SpectrumAnalyzer
 {
@@ -15,7 +16,8 @@ public:
     SpectrumAnalyzer();
 
     // returns long-term average magnitude in dB
-    std::vector<float> analyze (const juce::AudioBuffer<float>& audio);
+    std::vector<float> analyze (const juce::AudioBuffer<float>& audio,
+                               const std::function<bool()>& cancelled = {});
     static float binToFrequency (int bin,  double sampleRate);
 
 private:

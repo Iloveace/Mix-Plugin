@@ -10,7 +10,8 @@ SpectrumAnalyzer::SpectrumAnalyzer ()
 
 // spectrum analysis function: takes audio from given buffer and returns array of dB vals for different
 // spectrum ranges
-std::vector<float> SpectrumAnalyzer::analyze (const juce::AudioBuffer<float>& audio)
+std::vector<float> SpectrumAnalyzer::analyze (const juce::AudioBuffer<float>& audio,
+                                           const std::function<bool()>& cancelled)
 {
     std::vector<float> average (numBins, 0.0f);
 
@@ -27,24 +28,21 @@ std::vector<float> SpectrumAnalyzer::analyze (const juce::AudioBuffer<float>& au
     float numFrames = 0;
     for (int start = 0; start + fftSize <= numSamples; start += hop)
     {
-        // create our data vector, twice the size due to JUCE fft requirements
-        std::vector<float> fftData (2 * fftSize, 0.0f);
-
-        for (int i = 0; i < fftSize; i++)
+        if (cancelled && cancelled()) return {};
+        // Include both channels without cancelling out-of-phase stereo audio.
+        for (int channel{}; channel < numChannels; ++channel)
         {
-            fftData[i] = audio.getSample (0, start + i);
-        }
+            // Twice the size due to JUCE FFT requirements.
+            std::vector<float> fftData (2 * fftSize, 0.0f);
+            for (int i = 0; i < fftSize; i++)
+                fftData[i] = audio.getSample (channel, start + i);
 
-        // perform FFT on gathered samples using an appropriate window function
-        window.multiplyWithWindowingTable (fftData.data(), fftSize);
-        fft.performFrequencyOnlyForwardTransform (fftData.data());
-
-        for (int bin = 0; bin < numBins; ++bin)
-        {
-            average[bin] += fftData[bin];
+            window.multiplyWithWindowingTable (fftData.data(), fftSize);
+            fft.performFrequencyOnlyForwardTransform (fftData.data());
+            for (int bin = 0; bin < numBins; ++bin)
+                average[bin] += fftData[bin];
+            ++numFrames;
         }
-        // increment frame count for average calculation later
-        ++numFrames;
     }
 
     // final loop takes the total magnitudes, averages them per bin, then converts them to dB for analysis

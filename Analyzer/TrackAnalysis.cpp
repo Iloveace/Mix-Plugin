@@ -75,7 +75,9 @@ void TrackAnalysis::run(Source source, juce::File file, int generation)
     // share the separators' WAV interface and a later file change can't alter a run.
     const juce::File temporary{juce::File::getSpecialLocation(juce::File::tempDirectory)
         .getChildFile("JuiceAnalysis-" + juce::Uuid{}.toString() + ".wav")};
-    struct Cleanup { juce::File file; ~Cleanup() { file.deleteFile(); } } cleanup{temporary};
+    struct Cleanup { juce::File file; ~Cleanup() { file.deleteFile(); } };
+    auto inputFile{std::make_shared<Cleanup>()};
+    inputFile->file = temporary;
 
     try
     {
@@ -116,7 +118,9 @@ void TrackAnalysis::run(Source source, juce::File file, int generation)
         reader.reset();
         if (cancelled())
             return;
-        auto track{std::make_shared<Track>(temporary, cancelled)};
+        // Keep the snapshot WAV until the last tab/cache releases this Track.
+        std::shared_ptr<const Track> track{new Track{temporary, cancelled},
+            [inputFile](const Track* value) { delete value; }};
         const juce::ScopedLock guard{lock};
         if (cancelled())
             return;

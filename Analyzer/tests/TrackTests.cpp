@@ -1,6 +1,10 @@
 #include "Track.h"
 #include "TrackAnalysis.h"
 #include "SeparatorResources.h"
+#include "StemAudioCache.h"
+#include "SpectrumAnalyzer.h"
+#include "Resampler.h"
+#include <future>
 #include <functional>
 #include <cmath>
 #include <iostream>
@@ -125,6 +129,17 @@ int main(int argc, char* argv[])
             require(result.track->getLoudnessRanking(true).size() == 6, "Background drum stem results");
             near(result.track->getStem(Track::Stem::fullMix).getRmsDbFS(), -4.9485, 0.01,
                  "Snapshot preserves original levels");
+            const auto snapshotFile{result.track->getStem(Track::Stem::fullMix).getFile()};
+            require(snapshotFile.existsAsFile(), "Full mix remains readable after analysis");
+            service.clear(TrackAnalysis::Source::reference);
+            {
+                StemAudioCache cache;
+                auto audio{cache.load(result.track, Track::Stem::fullMix)};
+                result.track.reset();
+                require(snapshotFile.existsAsFile() && audio->samples.getNumSamples() > 0,
+                        "Tab/cache retains the snapshot after the source changes");
+            }
+            require(!snapshotFile.existsAsFile(), "Snapshot is removed when the last reader releases it");
 
             service.start(TrackAnalysis::Source::mix, source.getChildFile("mix.wav"));
             std::this_thread::sleep_for(std::chrono::seconds{2});
@@ -164,6 +179,41 @@ int main(int argc, char* argv[])
         using Stem = Track::Stem;
         Track mix{source.getChildFile("mix.wav"), source};
         Track ref{reference.getChildFile("mix.wav"), reference};
+        {
+            auto sharedTrack{std::make_shared<Track>(source.getChildFile("mix.wav"), source)};
+            // One-buffer budget forces eviction while another tab still reads.
+            StemAudioCache cache{44100u * 2u * sizeof(float)};
+            auto first{cache.load(sharedTrack, Stem::vocals)};
+            auto concurrent{std::async(std::launch::async, [&] { return cache.load(sharedTrack, Stem::vocals); })};
+            require(concurrent.get() == first, "Tabs share the same stem buffer");
+            near(first->sampleRate, 44100.0, 0.000001, "Cached sample rate");
+            near(sharedTrack->getStem(Stem::vocals).getSampleRate(), 44100.0, 0.000001, "ProWav sample rate");
+            require(sharedTrack->getStem(Stem::vocals).getFile() == source.getChildFile("vocals.wav"), "ProWav file path");
+            std::weak_ptr<const StemAudioCache::Audio> evicted{first};
+            auto bass{cache.load(sharedTrack, Stem::bass)};
+            require(cache.load(sharedTrack, Stem::vocals) == first, "Evicted buffers remain shared while in use");
+            first.reset();
+            require(evicted.expired(), "Unused evicted samples are freed");
+            sharedTrack.reset();
+            require(bass->owner && bass->samples.getNumSamples() == 44100, "Readers retain Track lifetime");
+            mustThrow([&] { cache.load({}, Stem::bass); }, "Reject missing Track");
+        }
+        {
+            juce::AudioBuffer<float> stereo{2, 44100};
+            stereo.clear();
+            for (int i{}; i < stereo.getNumSamples(); ++i)
+                stereo.setSample(1, i, 0.4f * std::sin(2.0 * juce::MathConstants<double>::pi * 1000.0 * i / 44100.0));
+            SpectrumAnalyzer analyzer;
+            const auto spectrum{analyzer.analyze(stereo)};
+            const auto bin{static_cast<int>(std::max_element(spectrum.begin(), spectrum.end()) - spectrum.begin())};
+            near(SpectrumAnalyzer::binToFrequency(bin, 44100), 1000.0, 12.0, "Right-channel stem appears in spectrum");
+            require(spectrum[bin] > -30.0f, "Right-channel signal is not treated as silence");
+            require(analyzer.analyze(stereo, [] { return true; }).empty(), "Stale spectrum analysis cancels");
+            const auto converted{Resampler::resample(stereo, 44100.0, 48000.0, [] { return false; })};
+            const auto convertedSpec{analyzer.analyze(*converted)};
+            const auto convertedBin{static_cast<int>(std::max_element(convertedSpec.begin(), convertedSpec.end()) - convertedSpec.begin())};
+            near(SpectrumAnalyzer::binToFrequency(convertedBin, 48000), 1000.0, 12.0, "Sample-rate conversion preserves frequency");
+        }
         near(mix.getRelativeLoudnessDb(Stem::vocals, Stem::bass), 6.0206, 0.002, "Vocal/bass ratio");
         near(mix.getStemToMixRatioDb(Stem::vocals), -6.0206, 0.002, "Stem/mix ratio");
         near(mix.getEnergyShare(Stem::vocals), 64.0, 0.01, "Vocal share");
@@ -244,7 +294,7 @@ int main(int argc, char* argv[])
         mustThrow([&] { silent.getEnergyShare(Stem::vocals); }, "Zero energy total rejected");
         writeTone(reference.getChildFile("vocals.wav"), 0.1f, 2, 22050);
         mustThrow([&] { Track mismatch{reference.getChildFile("mix.wav"), reference}; }, "Mismatched durations rejected");
-        std::cout << "PASS: ratios, shares, ranking, deltas, mono, silence, empty and mismatched inputs\n";
+        std::cout << "PASS: shared stem cache, stereo spectrum, resampling, ratios, shares, ranking, deltas and invalid inputs\n";
         return 0;
     }
     catch (const std::exception& error)
