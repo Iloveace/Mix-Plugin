@@ -116,7 +116,8 @@ or UI thread. The private full-mix snapshot WAV lives as long as its Track/reade
 
 Frequency's stem selector supports reference-only spectra and matching analyzed
 user-mix stems. Load/analyze the user mix on Loudness first. The Recording mode
-compares the full mix only. File loading, rate conversion, and FFT work run in the
+compares the recorded audio as-is with any selected reference stem, keeping its
+curve visible while the new reference stem loads. File loading, rate conversion, and FFT work run in the
 background; changed selections/sources cancel obsolete results. Both audio
 channels contribute to the spectrum. Full-mix and individual drum-part selections
 use their matching instrument-specific frequency bands.

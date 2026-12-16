@@ -18,11 +18,11 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
 
-    void runAnalysis();
+    void runAnalysis(bool preserveRecording = false);
 
 private:
     void timerCallback() override;
-    void invalidateAnalysis();
+    void invalidateAnalysis(bool preserveRecording = false);
     struct Result
     {
         int generation{};

@@ -45,7 +45,7 @@ FrequencyPage::FrequencyPage (JuiceAudioProcessor& p)
     for (int i{}; i <= static_cast<int>(Track::Stem::toms); ++i)
         stemSelector.addItem(Track::getStemName(static_cast<Track::Stem>(i)), i + 1);
     stemSelector.setSelectedId(1, juce::dontSendNotification);
-    stemSelector.onChange = [this] { runAnalysis(); };
+    stemSelector.onChange = [this] { runAnalysis(true); };
     addAndMakeVisible(stemSelector);
     comparisonSelector.addItem("Analyzed user mix", 1);
     comparisonSelector.addItem("Recording (full mix)", 2);
@@ -63,12 +63,12 @@ FrequencyPage::~FrequencyPage()
     analysisPool.removeAllJobs(true, -1);
 }
 
-void FrequencyPage::invalidateAnalysis()
+void FrequencyPage::invalidateAnalysis(bool preserveRecording)
 {
     ++generation;
     pending = false;
     hasAnalysis = false;
-    userSpec.clear();
+    if (!preserveRecording) userSpec.clear();
     refSpec.clear();
     bandResults.clear();
     const juce::ScopedLock guard{resultLock};
@@ -132,12 +132,16 @@ void FrequencyPage::resized()
     bandsBounds = area;
 }
 
-void FrequencyPage::runAnalysis()
+void FrequencyPage::runAnalysis(bool preserveRecording)
 {
-    invalidateAnalysis();
+    const bool recording{comparisonSelector.getSelectedId() == 2};
+    // A reference-stem change does not change the recorded comparison source.
+    // Keep its curve (and existing frequency grid) while the new result loads.
+    invalidateAnalysis(preserveRecording && recording
+        && processor.getState().getRawParameterValue("record")->load() <= 0.5f
+        && processor.getRecordedLength() >= SpectrumAnalyzer::fftSize);
     const auto stem{static_cast<Track::Stem>(stemSelector.getSelectedId() - 1)};
     currentStem = Track::getStemName(stem);
-    const bool recording{comparisonSelector.getSelectedId() == 2};
     const auto reference{processor.getTrackAnalysis().get(TrackAnalysis::Source::reference)};
     const auto mix{processor.getTrackAnalysis().get(TrackAnalysis::Source::mix)};
     const auto input{processor.getReferenceTrack()};
@@ -149,9 +153,7 @@ void FrequencyPage::runAnalysis()
     const double recordingRate{processor.getRecordingSampleRate()};
     if (recording)
     {
-        if (stem != Track::Stem::fullMix)
-            statusMessage = "Recordings have no separated stems. Choose Full mix or Analyzed user mix.";
-        else if (processor.getState().getRawParameterValue("record")->load() > 0.5f)
+        if (processor.getState().getRawParameterValue("record")->load() > 0.5f)
             statusMessage = "Stop recording before analyzing it.";
         else if (processor.getRecordedLength() < SpectrumAnalyzer::fftSize)
             statusMessage = "Record at least 0.1 seconds, then click Analyze.";
@@ -281,7 +283,7 @@ void FrequencyPage::drawSpectrumPlot (juce::Graphics& g, juce::Rectangle<int> bo
         g.setColour (juce::Colours::lightgrey);
         g.setFont (juce::FontOptions (14.0f));
         g.drawText (statusMessage, bounds, juce::Justification::centred);
-        return;
+        if (userSpec.empty()) return;
     }
 
     // Subtle band dividers for the selected instrument
