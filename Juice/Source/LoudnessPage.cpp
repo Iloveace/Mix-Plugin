@@ -37,14 +37,39 @@ juce::String statusText(const TrackAnalysis::Snapshot& snapshot)
         return "Not analyzed";
     return snapshot.fileName + ": " + snapshot.message;
 }
+
+juce::String statusText(const JuiceAudioProcessor::RecordingAnalysis& analysis)
+{
+    if (analysis.status == JuiceAudioProcessor::RecordingAnalysis::Status::empty)
+        return "Not analyzed";
+    return analysis.message;
+}
 }
 
 LoudnessPage::LoudnessPage(JuiceAudioProcessor& p) : processor{p}
 {
-    for (auto* button : {&analyzeReferenceButton, &loadMixButton, &cancelButton})
+    for (auto* button : {&analyzeButton, &cancelButton, &loadMixButton})
         addAndMakeVisible(button);
-    analyzeReferenceButton.onClick = [this] { processor.analyzeReference(); };
+    comparisonSelector.addItem("Recording", 1);
+    comparisonSelector.addItem("Analyzed user mix", 2);
+    comparisonSelector.setSelectedId(1, juce::dontSendNotification);
+    comparisonSelector.onChange = [this] { dirty = true; };
+    addAndMakeVisible(comparisonSelector);
     loadMixButton.onClick = [this] { chooseMix(); };
+    // Analyze both: the reference (stem separation, only if not done yet) and the recording.
+    analyzeButton.onClick = [this]
+    {
+        if (comparisonSelector.getSelectedId() == 2)
+        {
+            const auto status{processor.getTrackAnalysis().get(TrackAnalysis::Source::reference).status};
+            if (status != TrackAnalysis::Status::ready && status != TrackAnalysis::Status::running)
+                processor.analyzeReference();
+            return;
+        }
+        const auto problems{processor.analyzeReferenceAndRecording()};
+        if (problems.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Analyze", problems);
+    };
     cancelButton.onClick = [this]
     {
         processor.getTrackAnalysis().cancel(TrackAnalysis::Source::reference);
@@ -91,44 +116,51 @@ LoudnessPage::~LoudnessPage()
 
 void LoudnessPage::chooseMix()
 {
-    chooser = std::make_unique<juce::FileChooser>("Choose the user's mix",
-        juce::File::getSpecialLocation(juce::File::userMusicDirectory),
-        processor.getReferenceFileWildcard());
+    chooser = std::make_unique<juce::FileChooser>("Choose user mix", juce::File{}, processor.getReferenceFileWildcard());
     juce::Component::SafePointer<LoudnessPage> safe{this};
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [safe](const juce::FileChooser& result)
+        [safe](const juce::FileChooser& dialog)
         {
-            const auto file{result.getResult()};
-            if (safe && file.existsAsFile())
+            if (!safe) return;
+            const auto file{dialog.getResult()};
+            if (file.existsAsFile())
+            {
+                safe->comparisonSelector.setSelectedId(2);
                 safe->processor.getTrackAnalysis().start(TrackAnalysis::Source::mix, file);
+            }
         });
 }
 
 void LoudnessPage::timerCallback()
 {
     auto newReference{processor.getTrackAnalysis().get(TrackAnalysis::Source::reference)};
+    auto newRecording{processor.getRecordingAnalysis()};
     auto newMix{processor.getTrackAnalysis().get(TrackAnalysis::Source::mix)};
     const auto input{processor.getReferenceTrack().status};
-    analyzeReferenceButton.setEnabled(input == JuiceAudioProcessor::ReferenceTrack::Status::ready
-        && newReference.status != TrackAnalysis::Status::running);
-    loadMixButton.setEnabled(newMix.status != TrackAnalysis::Status::running);
-    cancelButton.setEnabled(newReference.status == TrackAnalysis::Status::running
-        || newMix.status == TrackAnalysis::Status::running);
-    if (referenceRevision != newReference.revision || mixRevision != newMix.revision || inputStatus != input)
+    const bool recordingNow{processor.getState().getRawParameterValue("record")->load() > 0.5f};
+    analyzeButton.setEnabled(!recordingNow
+        && newRecording.status != JuiceAudioProcessor::RecordingAnalysis::Status::running);
+    cancelButton.setEnabled(newReference.status == TrackAnalysis::Status::running || newMix.status == TrackAnalysis::Status::running);
+    if (referenceRevision != newReference.revision || recordingRevision != newRecording.revision
+        || inputStatus != input || mixRevision != newMix.revision)
     {
         referenceRevision = newReference.revision;
+        recordingRevision = newRecording.revision;
         mixRevision = newMix.revision;
+        mix = std::move(newMix);
         inputStatus = input;
         reference = std::move(newReference);
-        mix = std::move(newMix);
-        double duration{};
-        if (reference.track) duration = reference.track->getStem(Track::Stem::fullMix).getDurationSeconds();
-        if (mix.track) duration = std::max(duration, mix.track->getStem(Track::Stem::fullMix).getDurationSeconds());
-        historyTime.setRange(0.0, std::max(0.001, duration), 0.001);
+        recording = std::move(newRecording);
         dirty = true;
     }
     if (dirty)
     {
+        double duration{reference.track ? reference.track->getStem(Track::Stem::fullMix).getDurationSeconds() : 0.0};
+        if (comparisonSelector.getSelectedId() == 2 && mix.track)
+            duration = std::max(duration, mix.track->getStem(Track::Stem::fullMix).getDurationSeconds());
+        else if (comparisonSelector.getSelectedId() == 1 && recording.audio)
+            duration = std::max(duration, recording.audio->getDurationSeconds());
+        historyTime.setRange(0.0, std::max(0.001, duration), 0.001);
         dirty = false;
         refresh();
         repaint();
@@ -140,13 +172,22 @@ void LoudnessPage::refresh()
     const auto stem{static_cast<Track::Stem>(stemSelector.getSelectedId() - 1)};
     const auto anchor{static_cast<Track::Stem>(anchorSelector.getSelectedId() - 1)};
     const double time{historyTime.getValue()};
-    juce::String text{"Reference: " + statusText(reference) + "\nUser mix: " + statusText(mix) + "\n\n"};
-    text += "Load a reference on Input, then Analyze reference. Load user mix here to compare.\n";
-    text += "Compare matching excerpts. Momentary timestamps are relative to each file's start.\n\n";
+    const bool compareMix{comparisonSelector.getSelectedId() == 2};
+    juce::String text{"Reference: " + statusText(reference) + "\nRecording: " + statusText(recording)
+        + "\nUser mix: " + statusText(mix) + "\n\n"};
+    if (compareMix)
+        text += "Comparing matching stems of the reference and imported user mix. Use Load user mix to separate a file.\n\n";
+    else
+    {
+        text += "Load a reference and record on Input, then click Analyze. The recording is compared,\n";
+        text += "as it is, with the selected stem of the reference. Momentary timestamps are relative\n";
+        text += "to each one's start.\n\n";
+    }
     text += "Selected: " + Track::getStemName(stem) + " | Anchor: " + Track::getStemName(anchor) + "\n";
     const ProWav* refAudio{reference.track ? &reference.track->getStem(stem) : nullptr};
-    const ProWav* mixAudio{mix.track ? &mix.track->getStem(stem) : nullptr};
-    text += "Measurement              Reference     User mix      Mix - ref\n";
+    const ProWav* mixAudio{compareMix ? (mix.track ? &mix.track->getStem(stem) : nullptr) : recording.audio.get()};
+    text += compareMix ? "Measurement              Reference     User mix      Mix - ref\n"
+                       : "Measurement              Reference     Recording     Rec - ref\n";
     const auto row = [&](const juce::String& name, double ref, double user)
     {
         text += name.paddedRight(' ', 25)
@@ -161,7 +202,7 @@ void LoudnessPage::refresh()
     const auto refMomentary{refAudio ? momentaryAt(*refAudio, time) : std::optional<double>{}};
     const auto mixMomentary{mixAudio ? momentaryAt(*mixAudio, time) : std::optional<double>{}};
     text += "Momentary @ " + juce::String{time, 3} + " s: reference "
-        + (refMomentary ? number(*refMomentary) : "n/a") + " LUFS | mix "
+        + (refMomentary ? number(*refMomentary) : "n/a") + (compareMix ? " LUFS | user mix " : " LUFS | recording ")
         + (mixMomentary ? number(*mixMomentary) : "n/a") + " LUFS | delta "
         + (refMomentary && mixMomentary ? difference(*mixMomentary, *refMomentary) : "n/a") + " LU\n";
     text += "(n/a before 400 ms or beyond a file's duration.)\n";
@@ -188,15 +229,19 @@ void LoudnessPage::refresh()
         }
     };
     trackInfo("Reference", reference.track);
-    trackInfo("User mix", mix.track);
-    if (reference.track && mix.track)
+    if (compareMix)
     {
-        text += "\nPer-stem RMS deltas (user mix minus reference):\n";
-        for (bool drums : {false, true})
-            for (const auto& delta : mix.track->getStemDeltas(*reference.track, drums))
-                text += delta.name + ": " + (delta.rmsDb ? number(*delta.rmsDb) : "n/a") + " dB   ";
+        trackInfo("User mix", mix.track);
+        if (reference.track && mix.track)
+        {
+            text += "\nPer-stem RMS deltas (user mix minus reference):\n";
+            for (bool drums : {false, true})
+                for (const auto& delta : mix.track->getStemDeltas(*reference.track, drums))
+                    text += delta.name + ": " + (delta.rmsDb ? number(*delta.rmsDb) : "n/a") + " dB\n";
+        }
     }
     report.setText(text, false);
+    report.setCaretPosition(0);     // keep the status lines at the top in view
 }
 
 void LoudnessPage::drawHistory(juce::Graphics& g, const ProWav* audio, juce::Colour colour)
@@ -230,9 +275,11 @@ void LoudnessPage::paint(juce::Graphics& g)
     g.fillRect(historyBounds);
     const auto stem{static_cast<Track::Stem>(stemSelector.getSelectedId() - 1)};
     drawHistory(g, reference.track ? &reference.track->getStem(stem) : nullptr, juce::Colours::lightskyblue);
-    drawHistory(g, mix.track ? &mix.track->getStem(stem) : nullptr, juce::Colours::orange);
+    const bool compareMix{comparisonSelector.getSelectedId() == 2};
+    drawHistory(g, compareMix ? (mix.track ? &mix.track->getStem(stem) : nullptr) : recording.audio.get(), juce::Colours::orange);
     g.setColour(juce::Colours::white);
-    g.drawText("Momentary LUFS (-80 to +10): blue reference / orange user mix",
+    g.drawText(compareMix ? "Momentary LUFS (-80 to +10): blue reference stem / orange user-mix stem"
+                         : "Momentary LUFS (-80 to +10): blue reference stem / orange recording",
         historyBounds.reduced(4).removeFromTop(18), juce::Justification::topLeft);
     const float cursor{historyBounds.getX()
         + static_cast<float>(historyTime.getValue() / historyTime.getMaximum()) * historyBounds.getWidth()};
@@ -244,9 +291,10 @@ void LoudnessPage::resized()
 {
     auto area{getLocalBounds().reduced(12)};
     auto buttons{area.removeFromTop(30)};
-    analyzeReferenceButton.setBounds(buttons.removeFromLeft(160).reduced(2));
-    loadMixButton.setBounds(buttons.removeFromLeft(160).reduced(2));
+    analyzeButton.setBounds(buttons.removeFromLeft(120).reduced(2));
     cancelButton.setBounds(buttons.removeFromLeft(145).reduced(2));
+    loadMixButton.setBounds(buttons.removeFromLeft(140).reduced(2));
+    comparisonSelector.setBounds(buttons.removeFromLeft(180).reduced(2));
     auto selectors{area.removeFromTop(32)};
     stemLabel.setBounds(selectors.removeFromLeft(40));
     stemSelector.setBounds(selectors.removeFromLeft(150).reduced(2));

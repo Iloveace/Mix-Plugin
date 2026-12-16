@@ -54,7 +54,7 @@ juce_add_plugin(Juice
     IS_MIDI_EFFECT FALSE
     IS_ARA_EFFECT TRUE
 
-    # Keep installation explicit; resources must be bundled before copying/signing.
+    # Enable copying below, after the separator resources have been bundled.
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${PLUGIN_FORMATS}
 )
@@ -116,6 +116,12 @@ target_compile_definitions(PeakDbTest PRIVATE
 endif()
 
 include(cmake/PluginResources.cmake)
+
+# Copy only after separator/model resources have been added to the bundle.
+option(JUICE_COPY_PLUGIN_AFTER_BUILD "Copy completed plugins to the system plugin folder" ON)
+if(JUICE_COPY_PLUGIN_AFTER_BUILD)
+    juce_enable_copy_plugin_step(Juice)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

@@ -3,6 +3,7 @@
 #include "SeparatorResources.h"
 #include "StemAudioCache.h"
 #include "SpectrumAnalyzer.h"
+#include "FrequencyBands.h"
 #include "Resampler.h"
 #include <future>
 #include <functional>
@@ -213,6 +214,21 @@ int main(int argc, char* argv[])
             const auto convertedSpec{analyzer.analyze(*converted)};
             const auto convertedBin{static_cast<int>(std::max_element(convertedSpec.begin(), convertedSpec.end()) - convertedSpec.begin())};
             near(SpectrumAnalyzer::binToFrequency(convertedBin, 48000), 1000.0, 12.0, "Sample-rate conversion preserves frequency");
+        }
+        {
+            juce::AudioBuffer<float> recording{1, 176400};
+            for (int i{}; i < recording.getNumSamples(); ++i)
+                recording.setSample(0, i, 0.2f * std::sin(2.0 * juce::MathConstants<double>::pi * 1000.0 * i / 44100.0));
+            ProWav measured{recording, recording.getNumSamples(), 44100.0};
+            require(measured.isAnalyzed(), "Merged recording constructor analyzes audio");
+            near(measured.getSampleRate(), 44100.0, 0.000001, "Recording metadata preserves sample rate");
+            require(measured.getFile() == juce::File{}, "Recording measurements have no backing file");
+            require(!measured.getShortTermLoudness().empty() && std::isfinite(measured.getLoudnessRange()),
+                    "Merged short-term loudness and LRA are available");
+            require(getBandSetFor(Track::getStemName(Stem::hiHat)).source == "Hi-Hat",
+                    "Shared stem names select Cade's hi-hat bands");
+            require(getBandSetFor(Track::getStemName(Stem::fullMix)).source == "Full Mix",
+                    "Shared stem names select Cade's full-mix bands");
         }
         near(mix.getRelativeLoudnessDb(Stem::vocals, Stem::bass), 6.0206, 0.002, "Vocal/bass ratio");
         near(mix.getStemToMixRatioDb(Stem::vocals), -6.0206, 0.002, "Stem/mix ratio");

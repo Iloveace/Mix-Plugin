@@ -36,8 +36,10 @@ FrequencyPage::FrequencyPage (JuiceAudioProcessor& p)
 {
     title.setText ("Frequency", juce::dontSendNotification);
     title.setFont (juce::FontOptions (24.0f));
+    // title
     addAndMakeVisible (title);
 
+    // engage analysis button
     analyzeButton.onClick = [this] { runAnalysis(); };
     addAndMakeVisible (analyzeButton);
     for (int i{}; i <= static_cast<int>(Track::Stem::toms); ++i)

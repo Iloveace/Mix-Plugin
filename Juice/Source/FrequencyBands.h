@@ -33,21 +33,16 @@ inline const std::vector<BandSet>& getBandSets()
 {
     static const std::vector<BandSet> sets =
     {
-        { "Drums", {
-                { "Kick thump",  40,   100 },
-                { "Body",       100,   250 },
-                { "Boxiness",   250,   800 },
-                { "Attack",     800,  5000 },
-                { "Cymbals",   5000, 16000 } } },
+        { "Full Mix", {
+                { "Sub",         40,    60 },
+                { "Bass",        60,   250 },
+                { "Low-mid",    250,   500 },
+                { "Mid",        500,  2000 },
+                { "Upper-mid", 2000,  4000 },
+                { "Presence",  4000,  6000 },
+                { "Air",       6000, 16000 } } },
 
-            { "Bass", {
-                { "Sub",         40,    80 },
-                { "Fundamental", 80,   200 },
-                { "Low-mid",    200,   500 },
-                { "Definition", 500,  2000 },
-                { "Attack",    2000,  5000 } } },
-
-            { "Vocals", {
+        { "Vocals", {
                 { "Low rumble",  80,   200 },
                 { "Warmth",     200,   500 },
                 { "Body",       500,  2000 },
@@ -55,21 +50,63 @@ inline const std::vector<BandSet>& getBandSets()
                 { "Sibilance", 5000,  9000 },
                 { "Air",       9000, 16000 } } },
 
-            { "Guitar", {
-                { "Body",        80,   250 },
-                { "Mud",        250,   500 },
-                { "Mid",        500,  2000 },
-                { "Bite",      2000,  5000 },
-                { "Sparkle",   5000, 10000 } } },
+        { "Bass", {
+                { "Sub",         40,    80 },
+                { "Fundamental", 80,   200 },
+                { "Low-mid",    200,   500 },
+                { "Definition", 500,  2000 },
+                { "Attack",    2000,  5000 } } },
 
-            { "Piano", {
-                { "Low strings",  30,   250 },
-                { "Warmth",      250,   500 },
-                { "Mid",         500,  2000 },
-                { "Clarity",    2000,  5000 },
-                { "Shimmer",    5000, 12000 } } },
+        { "Drums", {
+                { "Kick thump",  40,   100 },
+                { "Body",       100,   250 },
+                { "Boxiness",   250,   800 },
+                { "Attack",     800,  5000 },
+                { "Cymbals",   5000, 16000 } } },
 
-            { "Other", {
+        { "Kick", {
+                { "Sub",         35,    60 },
+                { "Thump",       60,   120 },
+                { "Boxiness",   120,   400 },
+                { "Mid scoop",  400,  2000 },
+                { "Click",     2000,  8000 } } },
+
+        { "Snare", {
+                { "Mud",        100,   180 },
+                { "Body",       180,   350 },
+                { "Boxiness",   350,   900 },
+                { "Crack",      900,  5000 },
+                { "Sizzle",    5000, 12000 } } },
+
+        { "Toms", {
+                { "Fundamental", 60,   150 },
+                { "Body",       150,   300 },
+                { "Boxiness",   300,   800 },
+                { "Attack",     800,  4000 },
+                { "Overtones", 4000, 10000 } } },
+
+        { "Hi-Hat", {
+                { "Low bleed",  150,   500 },
+                { "Body",       500,  2000 },
+                { "Bite",      2000,  6000 },
+                { "Shimmer",   6000, 12000 },
+                { "Air",      12000, 18000 } } },
+
+        { "Crash", {
+                { "Low wash",   200,   800 },
+                { "Body",       800,  3000 },
+                { "Presence",  3000,  7000 },
+                { "Shimmer",   7000, 12000 },
+                { "Air",      12000, 18000 } } },
+
+        { "Ride", {
+                { "Low wash",   200,   600 },
+                { "Bell",       600,  2500 },
+                { "Stick",     2500,  6000 },
+                { "Shimmer",   6000, 12000 },
+                { "Air",      12000, 18000 } } },
+
+        { "Other", {
                 { "Sub",         40,    60 },
                 { "Bass",        60,   250 },
                 { "Low-mid",    250,   500 },
@@ -86,7 +123,7 @@ inline const BandSet& getBandSetFor (const juce::String& stemName)
 {
     const auto& sets = getBandSets();
     for (const auto& s : sets)
-        if (s.source == stemName)
+        if (s.source.equalsIgnoreCase(stemName))
             return s;
     return sets.back();   // "Other" is last
 }

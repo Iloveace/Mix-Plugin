@@ -33,11 +33,11 @@ private:
     juce::Label referenceHeading;
     juce::TextButton referenceLoadButton { "Load Reference..." };
     juce::TextButton referencePlayButton { "Play" };
+    juce::TextButton referenceLoopButton { "Loop" };
     WaveformView referenceWaveform;
     std::unique_ptr<juce::FileChooser> fileChooser;   // must outlive the open dialog
 
     // stem separation
     juce::ToggleButton stemToggle { "Analyze reference" };
     juce::Label analysisHint{};
-    juce::ComboBox stemSelector;
 };

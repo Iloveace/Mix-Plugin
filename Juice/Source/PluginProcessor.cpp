@@ -3,7 +3,7 @@
 
     This file contains the basic framework code for a JUCE plugin processor.
 
-  ==============================================================================
+  =============================================================================
 */
 
 #include "PluginProcessor.h"
@@ -35,6 +35,8 @@ JuiceAudioProcessor::JuiceAudioProcessor()
 
 JuiceAudioProcessor::~JuiceAudioProcessor()
 {
+    ++recordingAnalysisGeneration;   // and any recording analysis to drop its result
+
     ++loadGeneration;          // tell any running load / resample job to give up
     cancelPendingUpdate();
 }
@@ -211,20 +213,39 @@ void JuiceAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         if (restartPlayback.exchange (false))           // the message thread asked for a fresh start
             filePlayHeadPosition = 0;
 
-        const auto* source  = playbackBuffer.load();
-        const int remaining = source->getNumSamples() - filePlayHeadPosition;
-        const int toCopy    = juce::jlimit (0, buffer.getNumSamples(), remaining);
+        const auto* source     = playbackBuffer.load();
+        const int sourceLength = source->getNumSamples();
+        const int blockLength  = buffer.getNumSamples();
+        const bool looping     = referenceLooping.load();
+        int written = 0;                                // how much of this block is filled so far
 
-        for (int ch = 0; ch < totalNumOutputChannels; ++ch)
+        // Copy in pieces: when looping, the end of the file can fall in the middle of a block,
+        // so we copy up to the end, jump back to the start, and keep filling.
+        while (written < blockLength && sourceLength > 0)
         {
-            const int sourceCh = juce::jmin (ch, source->getNumChannels() - 1);   // a mono file plays on both sides
-            buffer.copyFrom (ch, 0, *source, sourceCh, filePlayHeadPosition, toCopy);
-            buffer.clear (ch, toCopy, buffer.getNumSamples() - toCopy);           // silence after the end
+            if (filePlayHeadPosition >= sourceLength)
+            {
+                if (! looping)
+                    break;                              // end of file, not looping: stop filling
+                filePlayHeadPosition = 0;               // looping: back to the start
+            }
+
+            const int toCopy = juce::jmin (blockLength - written, sourceLength - filePlayHeadPosition);
+
+            for (int ch = 0; ch < totalNumOutputChannels; ++ch)
+            {
+                const int sourceCh = juce::jmin (ch, source->getNumChannels() - 1);   // a mono file plays on both sides
+                buffer.copyFrom (ch, written, *source, sourceCh, filePlayHeadPosition, toCopy);
+            }
+
+            written              += toCopy;
+            filePlayHeadPosition += toCopy;
         }
 
-        filePlayHeadPosition += toCopy;
+        for (int ch = 0; ch < totalNumOutputChannels; ++ch)
+            buffer.clear (ch, written, blockLength - written);          // silence after the end
 
-        if (filePlayHeadPosition >= source->getNumSamples())
+        if (! looping && filePlayHeadPosition >= sourceLength)
             referencePlaying = false;                   // reached the end
     }
 }
@@ -302,6 +323,93 @@ void JuiceAudioProcessor::loadAudioFile (const juce::File& file)
 
     isFileLoaded = false;
     loadPool.addJob ([this, file, generation] { loadReferenceJob (file, generation); });
+}
+
+//==============================================================================
+// Recording analysis
+//
+// Flow:  analyzeRecording()  (message thread: copies the recording)
+//        -> job on loadPool  (background: ProWav measures the copy)
+//        -> publish into `recordingAnalysis` under the lock; pages poll getRecordingAnalysis()
+
+juce::String JuiceAudioProcessor::analyzeRecording()
+{
+    if (recordParameter->load() > 0.5f)
+        return "Stop recording first";        // the audio thread is still writing the buffer
+
+    const int length = recordedLength.load();
+    if (length <= 0)
+        return "Nothing recorded yet";
+
+    // Copy the valid part now, on the message thread, so a new take can start straight away
+    // without changing the audio being measured.
+    const int numChannels = juce::jmin (2, recordingBuffer.getNumChannels());
+    auto copy = std::make_shared<juce::AudioBuffer<float>> (numChannels, length);
+    for (int ch = 0; ch < numChannels; ++ch)
+        copy->copyFrom (ch, 0, recordingBuffer, ch, 0, length);
+
+    const double rate = currentSampleRate.load();
+    const int generation = ++recordingAnalysisGeneration;
+
+    {
+        const juce::ScopedLock sl (recordingAnalysisLock);
+        recordingAnalysis.status  = RecordingAnalysis::Status::running;
+        recordingAnalysis.message = "Analyzing " + juce::String (length / rate, 1) + " s of recording...";
+        ++recordingAnalysis.revision;
+    }
+
+    loadPool.addJob ([this, copy, length, rate, generation]
+    {
+        std::shared_ptr<const ProWav> measured;
+        juce::String error;
+
+        try
+        {
+            measured = std::make_shared<const ProWav> (*copy, length, rate);
+        }
+        catch (const std::exception& e)
+        {
+            error = juce::String::fromUTF8 (e.what());
+        }
+
+        const juce::ScopedLock sl (recordingAnalysisLock);
+        if (recordingAnalysisGeneration.load() != generation)
+            return;                           // a newer analysis has started: drop this result
+
+        recordingAnalysis.status  = measured != nullptr ? RecordingAnalysis::Status::ready
+                                                        : RecordingAnalysis::Status::failed;
+        recordingAnalysis.message = measured != nullptr ? "Ready (" + juce::String (length / rate, 1) + " s)"
+                                                        : "Analysis failed: " + error;
+        recordingAnalysis.audio   = measured;
+        ++recordingAnalysis.revision;
+    });
+
+    return {};
+}
+
+JuiceAudioProcessor::RecordingAnalysis JuiceAudioProcessor::getRecordingAnalysis() const
+{
+    const juce::ScopedLock sl (recordingAnalysisLock);
+    return recordingAnalysis;
+}
+
+juce::String JuiceAudioProcessor::analyzeReferenceAndRecording()
+{
+    juce::StringArray problems;
+
+    // Reference: stem separation takes minutes, so only start it if there's no usable result.
+    // (Loading a new reference clears the old result, so "ready" always means the current file.)
+    const auto referenceStatus = trackAnalysis.get (TrackAnalysis::Source::reference).status;
+    if (getReferenceTrack().status != ReferenceTrack::Status::ready)
+        problems.add ("Load a reference first");
+    else if (referenceStatus != TrackAnalysis::Status::ready && referenceStatus != TrackAnalysis::Status::running)
+        analyzeReference();
+
+    const auto recordingProblem = analyzeRecording();
+    if (recordingProblem.isNotEmpty())
+        problems.add (recordingProblem);
+
+    return problems.joinIntoString ("\n");
 }
 
 void JuiceAudioProcessor::analyzeReference()

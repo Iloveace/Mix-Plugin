@@ -3,6 +3,7 @@
 #include <ebur128.h>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -24,6 +25,19 @@ ProWav::ProWav() = default;
 ProWav::ProWav(const juce::File& file)
 {
     loadAudio(file);
+}
+
+ProWav::ProWav(const juce::AudioBuffer<float>& audio, int numSamples, double sampleRate)
+{
+    const int numChannels{std::min(2, audio.getNumChannels())};
+    if (numChannels < 1 || numSamples <= 0 || numSamples > audio.getNumSamples())
+        throw std::runtime_error("No audio to analyze");
+
+    // Measurements expect exactly the samples to analyze, so copy the valid part.
+    juce::AudioBuffer<float> audioBuffer{numChannels, numSamples};
+    for (int channel{}; channel < numChannels; ++channel)
+        audioBuffer.copyFrom(channel, 0, audio, channel, 0, numSamples);
+    analyzeBuffer(audioBuffer, sampleRate);
 }
 
 bool ProWav::isAnalyzed() const
@@ -74,6 +88,16 @@ const std::vector<ProWav::MomentaryLoudness>& ProWav::getMomentaryLoudness() con
     return momentaryLoudness;
 }
 
+double ProWav::getLoudnessRange() const
+{
+    return loudnessRange;
+}
+
+const std::vector<ProWav::ShortTermLoudness>& ProWav::getShortTermLoudness() const
+{
+    return shortTermLoudness;
+}
+
 void ProWav::calculatePeak(const juce::AudioBuffer<float>& audioBuffer)
 {
     overallPeak = audioBuffer.getMagnitude(0, audioBuffer.getNumSamples());
@@ -107,7 +131,8 @@ void ProWav::calculateLoudness(const juce::AudioBuffer<float>& audioBuffer, doub
     const int numFrames{audioBuffer.getNumSamples()};
     std::unique_ptr<ebur128_state, Ebur128Deleter> state{
         ebur128_init(numChannels, static_cast<unsigned long>(sampleRate),
-                     EBUR128_MODE_I | EBUR128_MODE_TRUE_PEAK)
+                     // MODE_LRA also switches on short-term (3 s) and momentary (400 ms) loudness.
+                     EBUR128_MODE_I | EBUR128_MODE_LRA | EBUR128_MODE_TRUE_PEAK)
     };
     if (!state)
     {
@@ -132,7 +157,13 @@ void ProWav::calculateLoudness(const juce::AudioBuffer<float>& audioBuffer, doub
     }
 
     momentaryLoudness.clear();
+    shortTermLoudness.clear();
+    loudnessRange = std::numeric_limits<double>::quiet_NaN();
     const auto windowFrames{static_cast<juce::int64>(std::llround(sampleRate * 0.4))};
+    const auto shortTermFrames{static_cast<juce::int64>(std::llround(sampleRate * 3.0))};
+    // True peak of each of the last 30 steps (100 ms each = 3 s), to find the peak inside
+    // the same window the short-term loudness covers.
+    std::deque<double> recentStepPeaks{};
     int processedFrames{};
     juce::int64 step{1};
 
@@ -156,6 +187,22 @@ void ProWav::calculateLoudness(const juce::AudioBuffer<float>& audioBuffer, doub
         processedFrames = endFrame;
         ++step;
 
+        // True peak of the frames just added (highest channel).
+        double stepPeak{};
+        for (int channel{}; channel < numChannels; ++channel)
+        {
+            double channelPeak{};
+            if (ebur128_prev_true_peak(state.get(), static_cast<unsigned int>(channel), &channelPeak)
+                != EBUR128_SUCCESS)
+            {
+                throw std::runtime_error("Couldn't calculate step true peak");
+            }
+            stepPeak = std::max(stepPeak, channelPeak);
+        }
+        recentStepPeaks.push_back(stepPeak);
+        if (recentStepPeaks.size() > 30)
+            recentStepPeaks.pop_front();
+
         // Skip startup windows shorter than 400 ms. Include the final partial
         // step once a full window of audio is available.
         if (processedFrames >= windowFrames)
@@ -167,6 +214,21 @@ void ProWav::calculateLoudness(const juce::AudioBuffer<float>& audioBuffer, doub
                 throw std::runtime_error("Couldn't calculate momentary LUFS");
             }
             momentaryLoudness.push_back({processedFrames / sampleRate, loudness});
+        }
+
+        // Short-term loudness once a full 3 s window is available (an earlier reading
+        // would average in the silence before the file starts).
+        if (processedFrames >= shortTermFrames)
+        {
+            double loudness{};
+            if (ebur128_loudness_shortterm(state.get(), &loudness) != EBUR128_SUCCESS)
+            {
+                throw std::runtime_error("Couldn't calculate short-term LUFS");
+            }
+            const double windowPeak{*std::max_element(recentStepPeaks.begin(), recentStepPeaks.end())};
+            shortTermLoudness.push_back({processedFrames / sampleRate, loudness,
+                windowPeak > 0.0 ? 20.0 * std::log10(windowPeak)
+                                 : -std::numeric_limits<double>::infinity()});
         }
     }
 
@@ -188,6 +250,17 @@ void ProWav::calculateLoudness(const juce::AudioBuffer<float>& audioBuffer, doub
     truePeakDbTP = overallTruePeak > 0.0
         ? 20.0 * std::log10(overallTruePeak)
         : -std::numeric_limits<double>::infinity();
+
+    // LRA needs at least one 3 s short-term block; shorter audio keeps NaN ("not available").
+    if (!shortTermLoudness.empty())
+    {
+        double range{};
+        if (ebur128_loudness_range(state.get(), &range) != EBUR128_SUCCESS)
+        {
+            throw std::runtime_error("Couldn't calculate loudness range");
+        }
+        loudnessRange = range;
+    }
 
     int status{ebur128_loudness_global(state.get(), &integratedLUFS)};
     if (status == EBUR128_SUCCESS)
@@ -214,7 +287,6 @@ void ProWav::loadAudio(const juce::File& file)
     {
         throw std::runtime_error("Audio must be mono or stereo");
     }
-    const bool stereo{reader->numChannels == 2};
     if (reader->lengthInSamples <= 0 || reader->lengthInSamples > std::numeric_limits<int>::max())
     {
         throw std::runtime_error("Audio file is empty or too large for this buffer");
@@ -227,16 +299,25 @@ void ProWav::loadAudio(const juce::File& file)
     {
         throw std::runtime_error("Couldn't read audio samples");
     }
-    if (!std::isfinite(reader->sampleRate) || reader->sampleRate <= 0.0)
+    analyzeBuffer(audioBuffer, reader->sampleRate);
+    sourceFile = file;
+}
+
+void ProWav::analyzeBuffer(const juce::AudioBuffer<float>& audioBuffer, double sampleRate)
+{
+    if (!std::isfinite(sampleRate) || sampleRate <= 0.0)
         throw std::runtime_error("Invalid sample rate");
+
+    const int numChannels{audioBuffer.getNumChannels()};
+    const int numSamples{audioBuffer.getNumSamples()};
+    const bool stereo{numChannels == 2};
 
     calculatePeak(audioBuffer);
     calculateRMS(audioBuffer, stereo);
-    calculateLoudness(audioBuffer, reader->sampleRate, stereo);
+    calculateLoudness(audioBuffer, sampleRate, stereo);
 
-    durationSeconds = numSamples / reader->sampleRate;
-    sourceFile = file;
-    sampleRate = reader->sampleRate;
+    durationSeconds = numSamples / sampleRate;
+    this->sampleRate = sampleRate;
     channels = numChannels;
     analyzed = true;
 

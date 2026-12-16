@@ -118,8 +118,17 @@ Frequency's stem selector supports reference-only spectra and matching analyzed
 user-mix stems. Load/analyze the user mix on Loudness first. The Recording mode
 compares the full mix only. File loading, rate conversion, and FFT work run in the
 background; changed selections/sources cancel obsolete results. Both audio
-channels contribute to the spectrum. Drum-part names currently use the existing
-generic band definitions when no instrument-specific band set is available.
+channels contribute to the spectrum. Full-mix and individual drum-part selections
+use their matching instrument-specific frequency bands.
+
+Loudness supports both the recorded audio workflow and imported user-mix stems.
+Choose Recording to compare the recorded audio as-is with a reference stem, or
+Analyzed user mix to compare matching separated stems. Dynamics retains the
+recording comparison and uses ProWav's short-term loudness and loudness range.
+
+Completed plugin bundles are copied to the system plugin folder after their
+resources are bundled. For builds that should stay in the build directory, configure
+with `-DJUICE_COPY_PLUGIN_AFTER_BUILD=OFF`.
 
 Initialize the shared Demucs source once after cloning:
 
