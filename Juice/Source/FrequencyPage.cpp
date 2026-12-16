@@ -35,8 +35,27 @@ FrequencyPage::FrequencyPage (JuiceAudioProcessor& p)
 {
     title.setText ("Frequency", juce::dontSendNotification);
     title.setFont (juce::FontOptions (24.0f));
+    // title
     addAndMakeVisible (title);
 
+    // stem selector
+    stemSelector.addItemList ({ "Full Mix", "Vocals", "Bass", "Drums",
+                                "Kick", "Snare", "Toms", "Hi-Hat",
+                                "Crash", "Ride", "Other" }, 1);
+    stemSelector.setSelectedId (1, juce::dontSendNotification);
+
+    stemSelector.onChange = [this]
+    {
+        currentStem = stemSelector.getText();
+        if (hasAnalysis)
+        {
+            bandResults = compareBands (userSpec, refSpec, currentStem, analyzedSampleRate);
+            repaint();
+        }
+    };
+    addAndMakeVisible (stemSelector);
+
+    // engage analysis button
     analyzeButton.onClick = [this] { runAnalysis(); };
     addAndMakeVisible (analyzeButton);
 }
@@ -47,6 +66,8 @@ void FrequencyPage::resized()
 
     auto header = area.removeFromTop (36);
     analyzeButton.setBounds (header.removeFromRight (100));
+    header.removeFromRight (8);
+    stemSelector.setBounds (header.removeFromRight (130));
     header.removeFromRight (12);
     title.setBounds (header);
 
