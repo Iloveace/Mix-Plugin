@@ -204,7 +204,8 @@ juce::File Track::separateAudio(const juce::File& referenceFile)
         separatorFile.getFullPathName(),
         referenceFile.getFullPathName(),
         "-m", modelFile.getFullPathName(),
-        "-o", outputDirectory.getFullPathName()
+        "-o", outputDirectory.getFullPathName(),
+        "--overlap", "0"
     };
 
     runSeparator(arguments);
@@ -239,7 +240,8 @@ juce::File Track::separateDrums(const juce::File& drumFile)
         separatorFile.getFullPathName(),
         drumFile.getFullPathName(),
         "-m", modelFile.getFullPathName(),
-        "-o", outputDirectory.getFullPathName()
+        "-o", outputDirectory.getFullPathName(),
+        "--overlap", "1"
     };
 
     runSeparator(arguments);
