@@ -364,18 +364,12 @@ folder; this is intentionally not part of the fast CTest suite.
 1. Build `Juice_Standalone` and/or `Juice_VST3` with the root integrated build.
 2. Open the standalone app or the complete VST3 bundle in a DAW.
 3. On Input, choose **Load Reference...** and wait for its waveform.
-4. Click **Analyze reference**, or go to Loudness and use that button.
-5. On Loudness, **Load user mix...** selects a second audio file and runs the
-   same two-stage separation and analysis. Reference and mix jobs are queued
-   sequentially to avoid loading both models on the GPU at once.
+4. Click record to load in your source audio, whether its from DAW track or microphone.
+5. Click **Analyze reference**, or go to Loudness and use that button.
 6. Wait for **Ready**. Start with short excerpts: CPU fallback/model startup
    can make long files slow. Cancelling remains available during separation.
-7. Select any main/drum stem and an anchor. The scrollable report shows peak,
-   true peak, RMS, integrated and momentary LUFS, reference/mix differences,
-   ratios, energy share, ranking, and every stem's RMS delta.
-8. Move the time slider to inspect momentary LUFS. The graph uses blue for
-   reference and orange for the user mix; it displays -80 to +10 LUFS.
-   Values outside that display range are still available in the report.
+7. Once stem separation / analysis is complete, choose desired window and note analyzed
+   metrics. Each window has an option for stem selection.
 
 A new reference clears old reference analysis. Results survive closing/reopening
 the editor within the same plugin instance. The Cancel button cancels both queued
