@@ -7,17 +7,27 @@
 #include <limits>
 #include <stdexcept>
 
+/**
+ * Creates a Track by separating and analyzing a WAV file.
+ * TrackAnalysis supplies the cancel function so the job can stop when requested.
+ */
 Track::Track(const juce::File& referenceFile, std::function<bool()> cancel)
     : shouldCancel{std::move(cancel)}
 {
+    // Send the full WAV file to ProWav to be analyzed.
     fullMix = ProWav{referenceFile};
-
+    // Separate the main sources and get the folder containing their WAV files.
     juce::File stemDirectory{separateAudio(referenceFile)};
+    // Find the drum stem produced by the first separator.
     juce::File drumFile{stemDirectory.getChildFile("drums.wav")};
+    // Split that drum stem into its individual parts.
     separateDrums(drumFile);
+
+    // Load the separated stems and calculate their measurements.
     loadStems(stemDirectory);
 }
 
+// Reuse existing stems without running the separation models again.
 Track::Track(const juce::File& referenceFile, const juce::File& stemDirectory)
 {
     fullMix = ProWav{referenceFile};
@@ -91,6 +101,7 @@ double Track::getEnergyShare(Stem stem) const
 {
     if (stem == Stem::fullMix)
         throw std::invalid_argument("Choose a stem, not the full mix");
+    // Keep main stems and drum parts in separate groups to avoid counting drums twice.
     const auto group{getStemGroup(isDrumPart(stem))};
     double totalPower{};
     for (Stem member : group)
@@ -125,6 +136,7 @@ std::vector<Track::StemLoudness> Track::getLoudnessRanking(bool drumParts) const
 
 std::vector<Track::StemDelta> Track::getStemDeltas(const Track& reference, bool drumParts) const
 {
+    // Compare matching stems; a positive difference means this Track is louder.
     std::vector<StemDelta> deltas{};
     for (Stem stem : getStemGroup(drumParts))
     {
@@ -182,12 +194,18 @@ void Track::loadStems(const juce::File& directory)
                 throw std::runtime_error("Stems must cover the same time window as the mix");
 }
 
+/**
+ * Runs the general stem separator and returns the folder containing its output.
+ */
 juce::File Track::separateAudio(const juce::File& referenceFile)
 {
+    // Find the packaged general stem separator.
     juce::File separatorFile{SeparatorResources::getTool("demucs-onnx")};
+    // Find its model file.
     juce::File modelFile{SeparatorResources::getModel("htdemucs.onnx")};
+    // Get the application's output folder for separated stems.
     juce::File outputRoot{SeparatorResources::getOutputRoot()};
-
+    // Check that both files exist before starting separation.
     if (!separatorFile.existsAsFile() || !modelFile.existsAsFile())
     {
         throw std::runtime_error("Couldn't find the stem separator or model file");
@@ -199,7 +217,7 @@ juce::File Track::separateAudio(const juce::File& referenceFile)
     {
         throw std::runtime_error("Couldn't create the stem output directory");
     }
-
+    // Command line arguments to call the general stem separator.
     juce::StringArray arguments{
         separatorFile.getFullPathName(),
         referenceFile.getFullPathName(),
@@ -224,6 +242,9 @@ juce::File Track::separateAudio(const juce::File& referenceFile)
     return stemDirectory;
 }
 
+/**
+ * Runs the drum separator on drums.wav and checks that all six parts were written.
+ */
 juce::File Track::separateDrums(const juce::File& drumFile)
 {
     juce::File separatorFile{SeparatorResources::getTool("drumsep-onnx")};
@@ -266,11 +287,12 @@ void Track::runSeparator(const juce::StringArray& arguments) const
 {
     checkCancelled();
     juce::ChildProcess separator{};
-    // No captured output pipe: waiting on a verbose child cannot fill a pipe.
+    // Start without capturing output so a full output pipe cannot block the helper.
     if (!separator.start(arguments, 0))
         throw std::runtime_error("Couldn't start separator: " + arguments[0].toStdString());
     while (!separator.waitForProcessToFinish(100))
     {
+        // Check for cancellation while the helper is running, then wait for it to stop.
         if (shouldCancel && shouldCancel())
         {
             separator.kill();

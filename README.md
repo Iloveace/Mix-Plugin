@@ -1,12 +1,42 @@
 # Juice
 
-CSC475 JUCE audio effect project. The plugin includes reference-file input, DAW recording, and analysis pages. The Track backend separates a reference into instrument and drum stems and compares their levels; the Input and Loudness pages now run reference/user-mix analysis on a background worker.
+Juice is a JUCE-based audio analysis plugin for CSC 475 at the University of Victoria. It helps users compare their own audio with a reference recording through stem separation, loudness measurements, frequency analysis, and dynamic range comparisons.
+
+**Team:** Austin Goertz, Ace Mayeux, and Cade McBeth.
+
+- Load a reference file and record audio from a DAW track or microphone.
+- Separate vocals, bass, drums, and other instruments, then separate six drum parts.
+- Compare sample/true peak, RMS, integrated and momentary loudness, and relative stem levels.
+- View frequency spectra, instrument-specific frequency bands, and dynamic range measurements.
+- Run separation and analysis in the background with progress reporting and cancellation.
+
+## Try the plugin
+
+After building with the instructions below:
+
+1. Open the standalone app or the complete VST3 bundle in a DAW.
+2. On Input, choose **Load Reference...** and wait for its waveform.
+3. Click **Record** and play your source audio from the DAW track or microphone, then stop recording.
+4. On Loudness, keep **Recording** selected and click **Analyze** to analyze both sources. The Input page's **Analyze reference** button can also start reference separation on its own.
+5. Wait for **Ready**. Start with short excerpts: CPU fallback and model startup can make long files slow. You can cancel during separation.
+6. Choose Loudness, Frequency, or Dynamics and select a reference stem to compare with your recording. Keep the comparison source set to **Recording** for this workflow.
+7. Inspect the measurements and graphs. Loudness also offers an anchor selector and a time slider for momentary loudness.
+
+Alternatively, **Load user mix...** on Loudness separates an imported mix for matching-stem comparisons. Choose **Analyzed user mix** on Loudness or Frequency after analysis completes. Dynamics uses the recorded-audio comparison.
+
+A new reference clears its old analysis. Results survive closing and reopening the editor within the same plugin instance, but are not saved across DAW sessions. Use comparable excerpts; the plugin does not automatically align musical events. The plugin provides analysis and guidance, rather than automatic EQ, compression, or loudness matching.
 
 ## Shared setup
 
 - Clone this repository and open its root folder (the one containing `CMakeLists.txt`).
+- Initialize the required submodules **before configuring CMake**:
+
+  ```bash
+  git submodule update --init --recursive
+  ```
+
 - Install Git and CMake 3.22 or newer. Windows with Visual Studio 2026 requires CMake 4.2 or newer.
-- The first CMake configuration downloads JUCE **8.0.12** and needs internet access. Later builds reuse it unless the build directory is removed. No separate JUCE or Projucer installation is required.
+- First-time setup needs internet access: configuration downloads JUCE **8.0.12**, the ARA SDK, and ONNX Runtime; building prepares the separation models. Later builds reuse cached downloads. No separate JUCE or Projucer installation is required.
 - Run the commands below from the repository root.
 
 ## macOS / CLion
@@ -18,7 +48,7 @@ CSC475 JUCE audio effect project. The plugin includes reference-file input, DAW 
    ```
 
 2. Open the repository root in CLion. In **Settings → Build, Execution, Deployment**, use an **Apple Clang** toolchain and a **Debug** CMake profile. CLion's bundled CMake and Ninja can be used.
-3. Let CMake configuration finish, select **Juice_Standalone**, then build and run it. The starter window should display “Hello World!”.
+3. Let CMake configuration finish, select **Juice_Standalone**, then build and run it. The plugin opens on the Input page, with Loudness, Frequency, and Dynamics tabs available.
 
 Alternatively, with CMake available in Terminal:
 
@@ -46,7 +76,7 @@ Run the build command only after configuration succeeds. If the generator is una
 
 - Standalone runs without a DAW. Its audio-input-muted banner is normal feedback protection; choose audio devices through **Settings**.
 - To build a DAW plugin, replace `Juice_Standalone` in the build command with `Juice_VST3`, or `Juice_AU` on macOS. AU is for macOS; there is no iOS target.
-- Outputs are under `<build-directory>/Juice_artefacts/Debug/`. Plugin installation into a DAW's scan folders is manual; automatic copying is disabled.
+- Outputs are under `<build-directory>/Juice_artefacts/Debug/`. Completed plugin bundles are copied to the system plugin folder by default. Add `-DJUICE_COPY_PLUGIN_AFTER_BUILD=OFF` when configuring to keep them only in the build directory.
 
 ## Shared third-party dependencies
 
@@ -62,39 +92,38 @@ CSC475Project/
   Juice/
 ```
 
-After cloning or pulling the dependency layout change, run from the root:
+If submodule locations change after pulling, run from the root:
 
 ```bash
 git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
-Demucs retains its existing revision. [libebur128](https://github.com/jiixyj/libebur128)
+[libebur128](https://github.com/jiixyj/libebur128)
 is pinned to **v1.2.6** (`67b33abe1558160ed76ada1322329b0e9e058b02`). It builds
 as a static library with position-independent code, suitable for linking into
 the plugin on macOS or Linux. The root CMake target `ebur128::ebur128` supplies
-the library and headers; `PeakDbTest` links it so the analyzer can include
-`<ebur128.h>`. This adds the dependency without changing the peak/RMS test code
-or implementing loudness measurements yet. Other targets can link the same
-`ebur128::ebur128` target when needed.
+the library and headers to `JuiceAnalyzer`. ProWav uses it for integrated,
+momentary, and short-term loudness, loudness range, and true peak. `TrackTests`
+checks the analyzer and stem-comparison calculations with synthetic audio.
 
 Configure and build on Windows from the root:
 
 ```powershell
 cmake -S . -B build/windows
-cmake --build build/windows --config Debug --target ebur128 PeakDbTest
+cmake --build build/windows --config Debug --target TrackTests
+ctest --test-dir build/windows -C Debug --output-on-failure
 ```
 
 For the macOS setup above, the equivalent build command is:
 
 ```bash
-cmake --build build/mac --target ebur128 PeakDbTest --parallel
+cmake --build build/mac --target TrackTests --parallel
+ctest --test-dir build/mac --output-on-failure
 ```
 
-Rerun CMake configuration in existing build directories after the submodule
-move. Keep changes to `.gitmodules` and both submodule references together when
-committing; submodules must be initialized on each teammate's computer. JUCE
-continues to use its existing FetchContent setup.
+Submodules must be initialized on each teammate's computer. JUCE uses CMake's
+FetchContent setup separately from these submodules.
 
 ## Stem separator setup
 
@@ -224,8 +253,9 @@ headers on the include path. A Linux CUDA SDK enables automatic CUDA selection.
 The root plugin build now includes the separator targets and downloads the native
 runtime automatically. The standalone `StemHandler` build is still available.
 
-Your existing matching `htdemucs.onnx` and `htdemucs.json` are preserved. New
-checkouts still need these files; see the
+The integrated plugin build reuses matching local `htdemucs.onnx` and
+`htdemucs.json` files or downloads verified copies automatically. For standalone
+separator builds, supply these files yourself; see the
 [Demucs export instructions](third_party/demucs-onnx/models/README.md),
 then pass the ONNX path with `-m`. The drum model comes from
 [HOT-Step CPP SuperSep](https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep),
@@ -281,8 +311,9 @@ complete `Juice.vst3` bundle in the DAW's VST3 folder; on Mac, install the compl
 `Juice.component` in the Components folder. Windows standalone users keep the
 executable and its adjacent `MixPluginResources` folder together. Mac app/plugin
 bundles and Windows VST3 bundles contain resources in
-`Contents/Resources/MixPluginResources`. Plugin installation no longer happens
-automatically as a side effect of compiling. Use Release for distribution.
+`Contents/Resources/MixPluginResources`. Plugin builds copy completed bundles
+to the system plugin folder unless `JUICE_COPY_PLUGIN_AFTER_BUILD` is `OFF`.
+Use Release for distribution.
 
 `MixPluginResources/tools` holds the platform-native helpers and runtime libraries;
 `models` holds both ONNX models and the Demucs JSON sidecar. Tool libraries on
@@ -328,7 +359,7 @@ auto drumDelta{userTrack.getStemDeltas(reference, true)};
   whole group is silent, in which case the percentage is undefined and throws.
 - Ranking sorts integrated LUFS descending, preserves deterministic order for
   ties, and puts negative-infinity (below-gate/silent) measurements last.
-- Per-stem deltas are absolute RMS differences: this Track minus reference.
+- Per-stem deltas are signed RMS level differences: this Track minus reference.
   Each result includes its stem/name and an optional `rmsDb`; no value means one
   or both stems are silent. This is not automatic loudness matching.
 - Empty ProWavs can be detected with `isAnalyzed()`. RMS retains its real dB
@@ -358,25 +389,6 @@ packaged models and helper-library loading. `TrackTests --separate` performs a
 one-second end-to-end model test and retains generated stems in the user-data
 folder; this is intentionally not part of the fast CTest suite.
 
-
-### Test the plugin analysis workflow
-
-1. Build `Juice_Standalone` and/or `Juice_VST3` with the root integrated build.
-2. Open the standalone app or the complete VST3 bundle in a DAW.
-3. On Input, choose **Load Reference...** and wait for its waveform.
-4. Click record to load in your source audio, whether its from DAW track or microphone.
-5. Click **Analyze reference**, or go to Loudness and use that button.
-6. Wait for **Ready**. Start with short excerpts: CPU fallback/model startup
-   can make long files slow. Cancelling remains available during separation.
-7. Once stem separation / analysis is complete, choose desired window and note analyzed
-   metrics. Each window has an option for stem selection.
-
-A new reference clears old reference analysis. Results survive closing/reopening
-the editor within the same plugin instance. The Cancel button cancels both queued
-or active analyses. Errors appear in the report and allow a new attempt.
-Analysis is not persisted across DAW sessions yet. The user-mix import workflow
-is connected; assigning separate DAW recordings to labeled stems remains future
-input work. Use matching excerpts for meaningful comparisons.
 
 `TrackTests --service` tests the same background service used by the plugin,
 including real model inference, temporary WAV export, cancellation and recovery.

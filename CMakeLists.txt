@@ -102,19 +102,6 @@ target_link_libraries(Juice
 
 
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Analyzer/peakdb.cpp")
-juce_add_console_app(PeakDbTest PRODUCT_NAME "PeakDbTest")
-juce_generate_juce_header(PeakDbTest)
-
-target_sources(PeakDbTest PRIVATE Analyzer/peakdb.cpp)
-target_link_libraries(PeakDbTest PRIVATE juce::juce_audio_formats ebur128::ebur128 juce::juce_recommended_config_flags)
-
-target_compile_definitions(PeakDbTest PRIVATE
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-)
-endif()
-
 include(cmake/PluginResources.cmake)
 
 # Copy only after separator/model resources have been added to the bundle.

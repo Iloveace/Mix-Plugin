@@ -6,7 +6,10 @@
 #include "demucs/resample.hpp"
 #include "stem/DrumSeparator.h"
 #include "stem/Arguments.h"
-
+/*
+ * Command line tool that reads options, loads audio, writes output WAVs,
+ * and reports separation progress.
+ */
 namespace fs = std::filesystem;
 namespace {
 void help() {

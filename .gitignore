@@ -11,6 +11,7 @@
 /StemHandler/third_party/onnxruntime-*/
 /cmake-build-*/
 /debug.log
+/reports/
 
 # Existing Projucer-generated files
 /Juice/Builds/
